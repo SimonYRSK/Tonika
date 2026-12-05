@@ -348,13 +348,16 @@ curl localhost:8080/hello
 #### 第 5 步（可选）：让它返回 JSON
 
 ```java
-import java.util.Map;
+import java.util.Map;                    // Map 是 JDK 自带的集合接口，不用额外依赖
 
-@GetMapping("/hello")
-public Map<String, String> hello() {
-    return Map.of("msg", "hello tonika");
+@GetMapping("/hello")                    // URL 不变，还是 GET /hello
+public Map<String, String> hello() {     // 这次返回 Map 而不是 String
+    return Map.of("msg", "hello tonika"); // Map.of：快速创建不可变 Map，key/value 都是 String
 }
 ```
+
+> 为什么返回 Map 就自动变 JSON：Spring 看到返回的不是 String，会交给 Jackson 序列化。
+> 所以 `Map.of("msg", ...)` 会被写成 `{"msg":"hello tonika"}`——**返回对象 = 返回 JSON**，不用手拼字符串。
 
 浏览器看到 `{"msg":"hello tonika"}`。**返回对象就自动变 JSON**，不用手写。
 
@@ -943,6 +946,7 @@ export default router
 ### 6.4 改 `index.html`
 
 ```html
+<!-- 浏览器标签页上显示的文字 -->
 <title>Tonika · 拆曲</title>
 ```
 
@@ -1148,17 +1152,62 @@ rm -f src/stores/counter.js       # --pinia 带的示例 store，暂时不用
 再补一个页面测试 `src/__tests__/HomeView.spec.js`：
 
 ```js
+// vitest 提供测试三件套：describe 分组、it 单条用例、expect 断言
 import { describe, it, expect } from 'vitest'
+// @vue/test-utils 提供 mount：把组件渲染到内存里的一个临时 DOM
 import { mount } from '@vue/test-utils'
+// 被测组件：.vue 文件编译后是一个组件对象（见 §6.2.1）
 import HomeView from '@/views/HomeView.vue'
 
-describe('HomeView', () => {
-  it('渲染出两块骨架区域', () => {
+describe('HomeView', () => {              // 第一参 = 这组测试的名字，会打印在测试报告里
+  it('渲染出两块骨架区域', () => {         // 第一参 = 用例描述；第二个参数 = 真正执行的函数
+    // mount(组件定义) 会立刻渲染组件，返回 wrapper（测试用的包装对象）
     const wrapper = mount(HomeView)
+
+    // wrapper.text()：取渲染结果的纯文本；toContain：断言"包含"，不要求完全相等
     expect(wrapper.text()).toContain('后端连通性')
     expect(wrapper.text()).toContain('选择音频')
   })
 })
+```
+
+#### `wrapper` 是什么
+
+`mount(HomeView)` 的返回值，是 `@vue/test-utils` 的 **VueWrapper 对象**。
+它**不是**组件本身，也**不是** DOM 元素，而是一个包装器：里面装着渲染结果，外加一堆查询/操作方法。
+
+| wrapper 上的东西 | 是什么 |
+|---|---|
+| `wrapper.vm` | 组件实例，能读到 `connState` 等响应式状态 |
+| `wrapper.element` | 渲染出的根 DOM 元素 |
+| `wrapper.text()` | 取整棵渲染树的纯文本 |
+| `wrapper.html()` | 取渲染出的 HTML 字符串 |
+| `wrapper.find('button')` | 查找子元素，返回新的 wrapper |
+| `wrapper.trigger('click')` | 触发事件（测交互用） |
+
+#### `text()` 是谁的方法
+
+**是 wrapper 的方法**——不是 HomeView 的方法，也不是原生 DOM 的方法。
+
+| 写法 | 存在吗 | 说明 |
+|---|---|---|
+| `wrapper.text()` | ✅ | `@vue/test-utils` 提供，底层读的是 `element.textContent` |
+| `HomeView.text()` | ❌ | 组件定义上没有这个方法 |
+| `element.textContent` | ✅ | 原生 DOM API，`wrapper.text()` 底层用的就是它 |
+
+所以 `expect(wrapper.text()).toContain('后端连通性')` 读作：
+**"断言渲染出来的文字里包含『后端连通性』"**。
+
+#### 为什么这样测就够
+
+- 不需要浏览器、不需要后端：`mount` 只在内存里渲染。
+- `HomeView` 是"点按钮才发请求"，挂载时不打网络，所以不用 mock fetch。
+- 它保护的是**页面结构**：谁把"后端连通性"那一块删了，这条测试立刻红。
+
+要跑它：
+
+```bash
+cd frontend && pnpm exec vitest run
 ```
 
 ---
