@@ -1,7 +1,7 @@
 # 多机开发环境（Mac 工作日 + Windows 周日）
 
 > 目标：两台机器写同一个 Tonika，不踩"我这能跑你那不能跑"。
-> 本文只讲**环境**；项目怎么搭见 [TUTORIAL.md](TUTORIAL.md)。
+> 本文只讲**环境**；项目怎么搭见 [TUTORIAL-p1-01.md](TUTORIAL-p1-01.md)。
 
 ---
 

@@ -1,0 +1,799 @@
+# TUTORIAL p1-02：第一条业务闭环（上传音频 → 存库 → 列表）
+
+> 第一课做完了"能跑通的骨架"。这一课让它有**真实业务**：
+> 选一个音频文件 → 传到后端 → 文件落盘 → 数据库有记录 → 页面能列出来。
+
+---
+
+## 0. 本课目标与边界
+
+**要完成的一条链路**：
+
+```text
+浏览器选文件
+  → POST /api/tracks（multipart）
+  → 后端存到 backend/storage/audio/
+  → 写一条记录进 MySQL
+  → GET /api/tracks 返回列表
+  → 页面表格展示
+```
+
+**本课不做**（留给第三课）：
+
+- 音频解码、波形、chroma、定调、和弦识别
+- 分页、搜索、删除、鉴权
+
+**端口**：你自己把后端改成了 **8089**，前端代理也指向 8089。本课全部按 **8089** 写。
+
+---
+
+## 1. 开工前自查
+
+```bash
+# ① MySQL 在跑，库存在
+mysql -u root -e "show databases;" | grep tonika
+
+# ② 后端起得来（8089）
+cd ~/myrepo/Tonika/backend && ./mvnw spring-boot:run
+curl localhost:8089/api/ping
+
+# ③ 前端起得来，代理通
+cd ~/myrepo/Tonika/frontend && pnpm dev
+curl localhost:5173/api/ping
+```
+
+四条都通再往下。任何一条不通，先回第一课修。
+
+---
+
+## 2. 本课要动的文件与创建顺序
+
+**顺序不能乱**，后面的文件依赖前面的。按这个表从上往下做，中间不会报"找不到符号/找不到文件"。
+
+| # | 文件 | 动作 | 前置（必须先有） | 验证方式 |
+|---|---|---|---|---|
+| 1 | `backend/pom.xml` | 改：加 4 个依赖 | 无 | `./mvnw -q -DskipTests compile` |
+| 2 | `backend/src/main/resources/application.properties` | 改：数据源 + 上传大小 | 1 | 启动不报错 |
+| 3 | `backend/src/main/resources/db/migration/V1__init_tracks.sql` | 新增 | 1（Flyway 依赖） | 启动后 `show tables` |
+| 4 | `backend/src/main/java/io/tonika/track/Track.java` | 新增：实体 | 3（字段要跟表对应） | 编译通过 |
+| 5 | `backend/src/main/java/io/tonika/track/TrackMapper.java` | 新增：Mapper | 4 | 编译通过 |
+| 6 | `backend/src/main/java/io/tonika/track/TrackService.java` | 新增：业务逻辑 | 5 | 编译通过 |
+| 7 | `backend/src/main/java/io/tonika/track/TrackController.java` | 新增：接口 | 6 | `curl` 能通 |
+| 8 | `backend/src/main/java/io/tonika/web/GlobalExceptionHandler.java` | 新增：全局异常 | 无（只依赖 ApiResponse） | 传 `.txt` 有友好提示 |
+| 9 | `backend/src/main/java/io/tonika/TonikaApplication.java` | 改：加 `@MapperScan` | 5 | 启动不报 mapper 缺失 |
+| 10 | `frontend/src/api/client.js` | 改：加 upload/listTracks | 7（后端接口先跑通） | 页面能调 |
+| 11 | `frontend/src/views/TracksView.vue` | 新增：页面 | 10 | — |
+| 12 | `frontend/src/router/index.js` | 改：注册 `/tracks` | 11 | 能打开页面 |
+| 13 | `frontend/src/App.vue` | 改：加导航 | 12 | 顶栏能跳 |
+
+**两段式验证**：
+
+```text
+先做完 1–9，用 curl 验证后端 → 后端没问题，再做 10–13 前端
+```
+
+不要前后端一起改，否则报错分不清是哪边的问题。
+
+---
+
+## 3. 后端加四个依赖
+
+`backend/pom.xml` 的 `<dependencies>` 里加：
+
+```xml
+<!-- ① MySQL 驱动：让 JVM 能连上 MySQL（运行时才需要，所以 scope=runtime） -->
+<dependency>
+    <groupId>com.mysql</groupId>
+    <artifactId>mysql-connector-j</artifactId>
+    <scope>runtime</scope>
+</dependency>
+
+<!-- ② ORM：MyBatis-Plus 的 Spring Boot 4 专用 starter -->
+<!--    注意：普通的 mybatis-plus-boot-starter 只支持 SB2/3，用错会启动失败 -->
+<dependency>
+    <groupId>com.baomidou</groupId>
+    <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+    <version>3.5.19</version>
+</dependency>
+
+<!-- ③ 迁移工具：启动时自动执行 db/migration 下的 SQL，版本号自己涨 -->
+<dependency>
+    <groupId>org.flywaydb</groupId>
+    <artifactId>flyway-core</artifactId>
+</dependency>
+
+<!-- ④ Flyway 的 MySQL 方言模块 -->
+<!--    Flyway 10 开始把数据库支持拆出去了，不加这个启动会报 Unsupported Database: MySQL -->
+<dependency>
+    <groupId>org.flywaydb</groupId>
+    <artifactId>flyway-mysql</artifactId>
+</dependency>
+```
+
+| 依赖 | 作用 | 不写会怎样 |
+|---|---|---|
+| `mysql-connector-j` | 数据库驱动 | `No suitable driver` |
+| `mybatis-plus-spring-boot4-starter` | 提供 `BaseMapper` 等 CRUD 能力 | 没有 ORM |
+| `flyway-core` | 执行迁移脚本 | 表要手动建 |
+| `flyway-mysql` | MySQL 方言 | `Unsupported Database: MySQL` |
+
+**版本说明**：`flyway-*` 不写版本，由 Spring Boot 4.2 的 BOM 统一管理（当前 12.11.0）；`mybatis-plus` 必须写版本，而且必须用 `spring-boot4-starter`。
+
+**验证**：
+
+```bash
+cd ~/myrepo/Tonika/backend
+./mvnw -q -DskipTests compile     # 没输出 = 成功
+```
+
+---
+
+## 4. 配置数据源与上传大小
+
+`backend/src/main/resources/application.properties`：
+
+```properties
+# 应用名（日志里显示用）
+spring.application.name=tonika
+
+# 端口：你自己的环境是 8089
+server.port=8089
+
+# ========== 数据库 ==========
+# jdbc:mysql://主机:端口/库名?参数
+# serverTimezone 一定要写，不写时间会差 8 小时
+# characterEncoding=utf8 保证中文不乱码
+spring.datasource.url=jdbc:mysql://localhost:3306/tonika?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+# Homebrew 装的 MySQL 默认用户是 root、密码为空
+spring.datasource.username=root
+spring.datasource.password=
+
+# 驱动类名，MySQL 8 用 com.mysql.cj.jdbc.Driver
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+
+# ========== 上传大小 ==========
+# 默认只有 1MB，一首歌随便就 5MB，必须放大
+spring.servlet.multipart.max-file-size=20MB
+spring.servlet.multipart.max-request-size=25MB
+
+# ========== MyBatis-Plus ==========
+# 把真正执行的 SQL 打到控制台，学习阶段非常有用：能看到 ORM 到底发了什么 SQL
+mybatis-plus.configuration.log-impl=org.apache.ibatis.logging.stdout.StdOutImpl
+```
+
+**验证**：启动后端（`./mvnw spring-boot:run`），日志里不应出现 `Failed to configure a DataSource`。
+
+> 如果启动直接失败，先确认 `mysql -u root -e "select 1;"` 能成功。
+
+---
+
+## 5. 用 Flyway 建表
+
+新建文件：`backend/src/main/resources/db/migration/V1__init_tracks.sql`
+
+```sql
+-- Flyway 的命名规则：V<版本号>__<描述>.sql（两个下划线！）
+-- 启动时按版本号从小到大执行，执行过的记录在 flyway_schema_history 表里
+CREATE TABLE tracks (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,  -- 主键，自增
+    title         VARCHAR(128) NOT NULL,                 -- 页面显示的标题
+    original_name VARCHAR(255) NOT NULL,                 -- 用户上传时的原始文件名（含中文也行）
+    stored_name   VARCHAR(255) NOT NULL,                 -- 服务器上实际存的文件名（UUID）
+    size_bytes    BIGINT       NOT NULL,                 -- 文件大小（字节）
+    content_type  VARCHAR(64),                           -- audio/mpeg 之类
+    created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 上传时间
+    PRIMARY KEY (id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+```
+
+三个设计点：
+
+| 设计 | 为什么 |
+|---|---|
+| `original_name` 和 `stored_name` 分开 | 原始名给用户看；存储名用 UUID，避免重名、中文、路径穿越 |
+| `utf8mb4` | 中文、emoji 都能存；`utf8` 不够 |
+| 文件 `V1__init_tracks.sql` | 版本号 + 双下划线 + 描述，缺一不可 |
+
+**验证**（重启后端后）：
+
+```bash
+mysql -u root tonika -e "show tables;"
+# 应该看到：flyway_schema_history、tracks
+
+mysql -u root tonika -e "desc tracks;"
+```
+
+> 以后改表**不要再手动改**，新建 `V2__add_duration.sql`，Flyway 会自动补跑。
+
+---
+
+## 6. 后端代码（5 个新文件 + 1 处修改）
+
+### 6.1 实体 `track/Track.java`
+
+> **前置**：§5 的表已建好，字段要和下面一一对应。
+
+```java
+package io.tonika.track;                       // 新建的包：和 web 包平级
+
+import java.time.LocalDateTime;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+@TableName("tracks")                            // 告诉 MyBatis-Plus：这个类对应 tracks 表
+public class Track {
+
+    @TableId(type = IdType.AUTO)                // 主键，且是数据库自增
+    private Long id;                            // 插入后 MP 会把自增 id 回填到这个字段
+
+    private String title;                       // title        → title 列
+    private String originalName;                // originalName → original_name（驼峰自动转下划线）
+    private String storedName;                  // storedName   → stored_name
+    private Long sizeBytes;                     // sizeBytes    → size_bytes
+    private String contentType;                 // contentType  → content_type
+    private LocalDateTime createdAt;            // createdAt    → created_at
+
+    // 下面是普通 getter/setter。
+    // 没用 Lombok：少一个依赖，也少一个"IEDA 要装插件"的坑。
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+
+    public String getOriginalName() { return originalName; }
+    public void setOriginalName(String originalName) { this.originalName = originalName; }
+
+    public String getStoredName() { return storedName; }
+    public void setStoredName(String storedName) { this.storedName = storedName; }
+
+    public Long getSizeBytes() { return sizeBytes; }
+    public void setSizeBytes(Long sizeBytes) { this.sizeBytes = sizeBytes; }
+
+    public String getContentType() { return contentType; }
+    public void setContentType(String contentType) { this.contentType = contentType; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+}
+```
+
+**为什么字段名和列名对得上**：MyBatis-Plus 默认开启 `map-underscore-to-camel-case`，
+`originalName` 会自动映射 `original_name`，不用写 `@TableField`。
+
+### 6.2 Mapper `track/TrackMapper.java`
+
+> **前置**：`Track.java` 已存在。
+
+```java
+package io.tonika.track;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+
+public interface TrackMapper extends BaseMapper<Track> {
+    // 空接口就够了。
+    // BaseMapper 已经提供：insert / selectById / selectList / updateById / deleteById ...
+    // 以后要写复杂 SQL，再在这里加方法 + 对应的 XML。
+}
+```
+
+### 6.3 服务 `track/TrackService.java`
+
+> **前置**：`TrackMapper.java` 已存在。
+
+```java
+package io.tonika.track;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+
+@Service                                        // 交给 Spring 管理，能注入 Mapper
+public class TrackService {
+
+    // 扩展名白名单：只放行音频，别的格式一律拒
+    private static final Set<String> ALLOWED = Set.of("mp3", "wav", "ogg", "m4a", "flac");
+
+    // 文件存哪：相对于 backend/ 的运行目录 → backend/storage/audio
+    private final Path audioDir = Paths.get("storage", "audio");
+
+    private final TrackMapper trackMapper;
+
+    // 构造器注入：Spring 自动把 TrackMapper 传进来（不用 new）
+    public TrackService(TrackMapper trackMapper) {
+        this.trackMapper = trackMapper;
+    }
+
+    public Track save(MultipartFile file, String title) throws IOException {
+        // 1) 基础校验
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("文件为空");
+        }
+
+        // 2) 取扩展名（原始文件名可能是 null，先兜底）
+        String original = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
+        int dot = original.lastIndexOf('.');
+        String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase() : "";
+        if (!ALLOWED.contains(ext)) {
+            throw new IllegalArgumentException("不支持的格式：" + ext);
+        }
+
+        // 3) 确保目录存在（第一次运行时还没有）
+        Files.createDirectories(audioDir);
+
+        // 4) 存储名用 UUID：避免重名、中文、以及 ../../ 这种路径穿越
+        String storedName = UUID.randomUUID() + "." + ext;
+        // toAbsolutePath() 很重要：传相对路径时 Spring 会相对临时目录解析
+        file.transferTo(audioDir.resolve(storedName).toAbsolutePath());
+
+        // 5) 组装实体并写库
+        Track track = new Track();
+        track.setTitle(title == null || title.isBlank() ? original : title.trim());
+        track.setOriginalName(original);
+        track.setStoredName(storedName);
+        track.setSizeBytes(file.getSize());
+        track.setContentType(file.getContentType());
+        track.setCreatedAt(LocalDateTime.now());
+        trackMapper.insert(track);      // 执行 INSERT，成功后 id 会自动回填到 track
+        return track;
+    }
+
+    public List<Track> latest() {
+        QueryWrapper<Track> q = new QueryWrapper<>();
+        q.orderByDesc("id")             // 最新的在前
+         .last("limit 50");             // 先写死 50 条；分页下一课再加
+        return trackMapper.selectList(q);
+    }
+}
+```
+
+### 6.4 接口 `track/TrackController.java`
+
+> **前置**：`TrackService.java` 已存在。
+
+```java
+package io.tonika.track;
+
+import java.io.IOException;
+import java.util.List;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import io.tonika.web.ApiResponse;      // 跨包使用，必须 import（同一个包才不用）
+
+@RestController
+@RequestMapping("/api/tracks")        // 类级前缀：这个类所有接口都以 /api/tracks 开头
+public class TrackController {
+
+    private final TrackService trackService;
+
+    public TrackController(TrackService trackService) {
+        this.trackService = trackService;
+    }
+
+    // POST /api/tracks
+    // 请求格式必须是 multipart/form-data，字段名 file 要和方法参数对齐
+    @PostMapping
+    public ApiResponse<Track> upload(
+            @RequestParam("file") MultipartFile file,                          // 文件本体
+            @RequestParam(value = "title", required = false) String title)     // 标题，可选
+            throws IOException {
+        return ApiResponse.ok(trackService.save(file, title));
+    }
+
+    // GET /api/tracks
+    @GetMapping
+    public ApiResponse<List<Track>> list() {
+        return ApiResponse.ok(trackService.latest());
+    }
+}
+```
+
+> `@RequestParam("file")` 的名字必须和前端 `FormData.append('file', ...)` 完全一致，
+> 否则报 `Required part 'file' is not present`。
+
+### 6.5 全局异常处理 `web/GlobalExceptionHandler.java`
+
+> **前置**：只需要 `ApiResponse` 已存在（第一课就有）。
+
+没有它，你传一个 `.txt` 会得到 500 + 一大段堆栈；有了它，返回统一格式的错误。
+
+```java
+package io.tonika.web;
+
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+
+@RestControllerAdvice          // 拦截所有 Controller 抛出的异常
+public class GlobalExceptionHandler {
+
+    // 我们自己 throw 的 IllegalArgumentException（比如格式不支持）
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ApiResponse<Void> handleBadRequest(IllegalArgumentException e) {
+        return ApiResponse.fail(400, e.getMessage());
+    }
+
+    // Spring 自己抛的"文件太大"
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ApiResponse<Void> handleTooLarge(MaxUploadSizeExceededException e) {
+        return ApiResponse.fail(413, "文件超过大小限制");
+    }
+}
+```
+
+**设计说明**：这里返回 HTTP 200 + `code=400`，而不是真正的 400 状态码。
+因为前端的 `client.js` 约定"HTTP 非 2xx 就抛 `请求失败：HTTP xxx`"，会丢掉后端给的具体原因；
+返回 200 + 业务码，前端就能显示"不支持的格式：txt"这种可读信息。
+
+### 6.6 启动类加 Mapper 扫描
+
+`backend/src/main/java/io/tonika/TonikaApplication.java`：
+
+```java
+package io.tonika;
+
+import org.mybatis.spring.annotation.MapperScan;      // ← 新增 import
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+@MapperScan("io.tonika.track")                        // ← 新增：扫描这个包下的 Mapper 接口
+public class TonikaApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(TonikaApplication.class, args);
+    }
+}
+```
+
+不加会报：
+`Field trackMapper in ... required a bean of type 'io.tonika.track.TrackMapper' that could not be found`。
+
+### 6.7 后端验证（必须先过这一关）
+
+```bash
+cd ~/myrepo/Tonika/backend
+./mvnw spring-boot:run
+```
+
+另开终端：
+
+```bash
+# ① 上传（换成你本地真实的 mp3 路径）
+curl -F "file=@/Users/simon/Music/test.mp3" -F "title=测试歌" localhost:8089/api/tracks
+# 期望：{"code":0,"message":"ok","data":{"id":1,"title":"测试歌",...}}
+
+# ② 列表
+curl localhost:8089/api/tracks
+
+# ③ 文件真的落盘了吗
+ls -l storage/audio/
+
+# ④ 错误分支：传个 txt，应返回 code=400
+echo hi > /tmp/x.txt
+curl -F "file=@/tmp/x.txt" localhost:8089/api/tracks
+# 期望：{"code":400,"message":"不支持的格式：txt","data":null}
+```
+
+控制台里应该能看到 MyBatis-Plus 打印的 `==>  Preparing: INSERT INTO tracks ...`。
+
+---
+
+## 7. 前端（1 个新文件 + 3 处修改）
+
+### 7.1 扩展 `src/api/client.js`
+
+> **前置**：后端 `POST /api/tracks`、`GET /api/tracks` 已经用 curl 验证通过。
+
+原文件里的 `request()` 会强行加 `Content-Type: application/json`，**上传不能用它**——
+浏览器要自己生成 `multipart/form-data; boundary=...`。所以把响应处理抽出来复用：
+
+```js
+import { config } from '@/config'
+
+// 统一的响应处理：两道关卡，只返回 data
+async function handle(res) {
+  if (!res.ok) {                              // 第 1 关：HTTP 状态码不是 2xx
+    throw new Error(`请求失败：HTTP ${res.status}`)
+  }
+  const body = await res.json()               // 把响应体解析成对象
+  if (body.code !== 0) {                      // 第 2 关：后端业务码不是 0
+    throw new Error(body.message || '业务错误')
+  }
+  return body.data                            // 页面只关心 data
+}
+
+// JSON 请求（GET / 普通 POST 都用它）
+async function request(path, init) {
+  const res = await fetch(`${config.apiBase}${path}`, {
+    ...init,                                  // 把调用方传的 method/body 铺开
+    headers: {
+      'Content-Type': 'application/json',     // 默认声明：请求体是 JSON
+      ...(init?.headers ?? {}),               // 调用方传了 headers 就合并
+    },
+  })
+  return handle(res)
+}
+
+// 文件上传：body 是 FormData
+// 绝对不要在这里设 Content-Type —— 浏览器会自动补 boundary
+async function upload(path, formData) {
+  const res = await fetch(`${config.apiBase}${path}`, {
+    method: 'POST',
+    body: formData,
+  })
+  return handle(res)
+}
+
+export const api = {
+  ping: () => request('/ping'),               // 第一课就有
+  listTracks: () => request('/tracks'),       // GET  /api/tracks
+  uploadTrack: (formData) => upload('/tracks', formData),  // POST /api/tracks
+}
+```
+
+### 7.2 新建 `src/views/TracksView.vue`
+
+> **前置**：`client.js` 里已经有 `api.listTracks` / `api.uploadTrack`。
+
+```vue
+<script setup>
+import { onMounted, ref } from 'vue'
+
+import { api } from '@/api/client'
+
+const tracks = ref([])      // 列表数据（数组）
+const title = ref('')       // 用户填的标题，空着就用文件名
+const file = ref(null)      // 选中的文件对象
+const busy = ref(false)     // 上传中，用来禁用按钮
+const error = ref('')       // 错误提示
+
+// 拉列表
+async function load() {
+  try {
+    tracks.value = await api.listTracks()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+// 选文件（原生 input 的 change 事件）
+function onFileChange(event) {
+  file.value = event.target.files?.[0] ?? null
+}
+
+// 点上传
+async function submit() {
+  if (!file.value) {
+    error.value = '请先选择文件'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  try {
+    // FormData 就是 multipart 请求体；字段名必须和后端 @RequestParam 对齐
+    const fd = new FormData()
+    fd.append('file', file.value)          // 对应后端 @RequestParam("file")
+    if (title.value) {
+      fd.append('title', title.value)      // 对应后端 @RequestParam("title")
+    }
+
+    await api.uploadTrack(fd)
+    file.value = null
+    title.value = ''
+    await load()                           // 上传成功 → 刷新列表
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false                     // 不管成功失败都要恢复按钮
+  }
+}
+
+// 把字节数显示成 MB
+function sizeText(bytes) {
+  return (bytes / 1024 / 1024).toFixed(2) + ' MB'
+}
+
+// 进入页面就拉一次
+onMounted(load)
+</script>
+
+<template>
+  <h1 class="title">我的曲库</h1>
+
+  <section class="card">
+    <h2>上传音频</h2>
+    <div class="row">
+      <!-- v-model：输入框和 title 双向绑定 -->
+      <input type="text" v-model="title" placeholder="标题（可选，默认用文件名）" />
+      <!-- 原生文件选择控件 -->
+      <input type="file" accept="audio/*" @change="onFileChange" />
+      <button class="btn" :disabled="busy" @click="submit">
+        {{ busy ? '上传中…' : '上传' }}
+      </button>
+    </div>
+    <p v-if="error" class="err">{{ error }}</p>
+  </section>
+
+  <section class="card">
+    <h2>曲库（最近 50 条）</h2>
+    <!-- v-if：有数据才渲染表格 -->
+    <table v-if="tracks.length" class="table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>标题</th>
+          <th>原始文件名</th>
+          <th>大小</th>
+          <th>上传时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- v-for + :key：列表渲染，key 用唯一 id -->
+        <tr v-for="t in tracks" :key="t.id">
+          <td>{{ t.id }}</td>
+          <td>{{ t.title }}</td>
+          <td>{{ t.originalName }}</td>
+          <td>{{ sizeText(t.sizeBytes) }}</td>
+          <td>{{ t.createdAt }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else class="hint">还没有记录，先上传一个。</p>
+  </section>
+</template>
+
+<style scoped>
+.title { margin: 0 0 16px; font-size: 24px; }
+.card { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 20px 22px; margin-bottom: 18px; }
+.card h2 { margin: 0 0 12px; font-size: 16px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row input[type='text'] { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 220px; }
+.btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 16px; cursor: pointer; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th, .table td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; }
+.hint { color: var(--muted); font-size: 13px; }
+.err { color: #b42318; font-size: 13px; margin: 10px 0 0; }
+</style>
+```
+
+### 7.3 注册路由 `src/router/index.js`
+
+> **前置**：`TracksView.vue` 已存在，否则 Vite 报 `Failed to resolve import`。
+
+```js
+import { createRouter, createWebHistory } from 'vue-router'
+import { h } from 'vue'
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/',
+      name: 'home',
+      component: () => import('@/views/HomeView.vue'),   // 懒加载：访问时才下载
+    },
+    {
+      path: '/tracks',                                    // ← 新增
+      name: 'tracks',
+      component: () => import('@/views/TracksView.vue'),
+    },
+    {
+      path: '/about',
+      name: 'about',
+      component: { render: () => h('div', 'About Page') }, // 内联组件，只能用 render，不能用字符串模板
+    },
+  ],
+})
+
+export default router
+```
+
+### 7.4 顶栏加导航 `src/App.vue`
+
+> **前置**：路由里已经有 `/tracks`。
+
+```vue
+<script setup>
+import { RouterLink, RouterView } from 'vue-router'   // ← 多引入 RouterLink
+</script>
+
+<template>
+  <header class="topbar">
+    <strong class="brand">Tonika</strong>
+    <span class="sub">拆曲 · 阶段一骨架</span>
+
+    <nav class="nav">
+      <!-- RouterLink 会渲染成 <a>，当前路由自动加 router-link-active 类 -->
+      <RouterLink to="/">首页</RouterLink>
+      <RouterLink to="/tracks">曲库</RouterLink>
+    </nav>
+  </header>
+
+  <main class="page">
+    <RouterView />
+  </main>
+</template>
+
+<style>
+/* 原有样式保留，新增下面三条 */
+.nav { margin-left: auto; display: flex; gap: 14px; }
+.nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+.nav a.router-link-active { color: var(--accent); }
+</style>
+```
+
+### 7.5 前端验证
+
+打开 <http://localhost:5173/tracks>：
+
+1. 选一个 mp3，填标题，点上传
+2. 表格出现记录
+3. 刷新页面，记录还在（说明进了数据库，不是内存）
+4. 后端终端能看到 `INSERT INTO tracks`
+
+---
+
+## 8. 验收清单
+
+- [ ] `mysql -u root tonika -e "show tables;"` 有 `tracks` 和 `flyway_schema_history`
+- [ ] `curl -F "file=@xx.mp3" localhost:8089/api/tracks` 返回 `code:0` 和自增 `id`
+- [ ] `backend/storage/audio/` 下出现 UUID 命名的文件
+- [ ] `curl localhost:8089/api/tracks` 能列出记录
+- [ ] 传 `.txt` 返回 `code:400` + "不支持的格式：txt"
+- [ ] 页面 `/tracks` 上传后表格有记录
+- [ ] 刷新页面记录还在
+- [ ] 顶栏"曲库"能跳转
+
+---
+
+## 9. 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 启动报 `Unsupported Database: MySQL` | 少了 `flyway-mysql` | 补依赖 |
+| 启动报 `required a bean of type TrackMapper` | 没加 `@MapperScan` | 启动类加 `@MapperScan("io.tonika.track")` |
+| `Required part 'file' is not present` | 前端字段名不是 `file` | `FormData.append('file', ...)` 对齐 |
+| 上传 413 | 超过默认 1MB | 配 `spring.servlet.multipart.*` |
+| 上传返回 415 / 解析失败 | 前端手动设了 `Content-Type` | 上传不要设，交给浏览器 |
+| 列表时间是 8 小时前后 | 时区参数缺失 | URL 加 `serverTimezone=Asia/Shanghai` |
+| 中文标题乱码 | 表或连接不是 utf8mb4 | 建表 `utf8mb4` + URL `characterEncoding=utf8` |
+| Flyway 报 checksum 不匹配 | 改了已执行过的 `V1` | 别改历史脚本，新建 `V2__xxx.sql` |
+| 8089 被占 | 上个后端没退 | `lsof -ti:8089 \| xargs kill` |
+| 页面 404 `/tracks` | 路由没注册 | 检查 `router/index.js` |
+
+---
+
+## 10. 下一课预告
+
+第三课开始碰音频本体：
+
+- 浏览器 `decodeAudioData` 解码
+- Web Worker 里跑 Essentia.js 算 chroma
+- 页面画波形 + chroma 热力图
+- 后端只收特征，不处理音频（对应 PLAN 的 P2）
+
+> 本课的边界很清楚：**文件能传、能存、能列。**
+> 音频"听得懂"是第三课的事，别提前把 chroma 塞进 `TrackService`——两件事的失败原因完全不同。

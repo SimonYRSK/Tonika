@@ -21,7 +21,8 @@
 
 | 文档 | 内容 |
 |---|---|
-| [TUTORIAL.md](TUTORIAL.md) | **从零手敲的完整教程**：创建两个官方工程（IDEA / 网站 / 命令行三种方式）→ 启动 → 改配置 → 加代码。§10 专讲**骨架与原版工程的目录差异、每个文件为什么这么改、以后加功能动哪几个文件** |
+| [TUTORIAL-p1-01.md](TUTORIAL-p1-01.md) | **第一课**：创建两个官方工程（IDEA / 网站 / 命令行）→ 启动 → 改配置 → 加代码；§10 讲骨架与原版工程的差异 |
+| [TUTORIAL-p1-02.md](TUTORIAL-p1-02.md) | **第二课**：第一条业务闭环——上传音频 → 存库 → 列表展示（MySQL + Flyway + MyBatis-Plus + 上传接口） |
 | [PLAN.md](PLAN.md) | 施工图：产品定义、三阶段路线、技术栈、数据模型、API、风险清单 |
 
 ## 目录
@@ -30,7 +31,8 @@
 Tonika/
 ├── README.md
 ├── PLAN.md
-├── TUTORIAL.md
+├── TUTORIAL-p1-01.md
+├── TUTORIAL-p1-02.md
 ├── frontend/        Vue 3 + TypeScript + Vite
 └── backend/         Spring Boot 4.2.0 + Maven Wrapper
 ```
