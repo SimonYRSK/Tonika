@@ -29,22 +29,91 @@
 
 ## 1. 开工前自查
 
+### 1.1 MySQL 起没起
+
+MySQL 不是"跟着项目自动起"的，它是独立的后台服务。查状态：
+
 ```bash
-# ① MySQL 在跑，库存在
-mysql -u root -e "show databases;" | grep tonika
-
-# ② 后端起得来（8089）
-cd ~/myrepo/Tonika/backend && ./mvnw spring-boot:run
-curl localhost:8089/api/ping
-
-# ③ 前端起得来，代理通
-cd ~/myrepo/Tonika/frontend && pnpm dev
-curl localhost:5173/api/ping
+brew services list | grep mysql
 ```
 
-四条都通再往下。任何一条不通，先回第一课修。
+期望看到（第二列是 `started`）：
 
----
+```text
+mysql@8.4   started   simon  ~/Library/LaunchAgents/homebrew.mxcl.mysql@8.4.plist
+```
+
+**没起就起（一次即可，之后开机自启）：**
+
+```bash
+brew services start mysql@8.4
+```
+
+**确认能连：**
+
+```bash
+mysql -u root -e "select version();"
+# 期望：8.4.x
+```
+
+**确认库存在：**
+
+```bash
+mysql -u root -e "show databases;" | grep tonika
+```
+
+没有 `tonika` 就建一个：
+
+```bash
+mysql -u root -e "CREATE DATABASE IF NOT EXISTS tonika DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+```
+
+常驻命令速查：
+
+| 目的 | 命令 |
+|---|---|
+| 看状态 | `brew services list \| grep mysql` |
+| 启动 | `brew services start mysql@8.4` |
+| 停止 | `brew services stop mysql@8.4` |
+| 重启 | `brew services restart mysql@8.4` |
+
+常见故障：
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `Formula mysql@8.4 is not installed` | 还没装 | 回第一课：`brew install mysql@8.4` |
+| `Can't connect to local MySQL server` | 服务没起 | `brew services start mysql@8.4` |
+| `Address already in use (3306)` | 端口被别的进程占了 | `lsof -ti:3306 \| xargs kill` |
+
+### 1.2 后端起得来（8089）
+
+```bash
+cd ~/myrepo/Tonika/backend
+./mvnw spring-boot:run
+```
+
+另开终端：
+
+```bash
+curl localhost:8089/api/ping
+# 期望：{"code":0,"message":"ok","data":{...}}
+```
+
+### 1.3 前端起得来，代理通
+
+```bash
+cd ~/myrepo/Tonika/frontend
+pnpm dev
+```
+
+另开终端：
+
+```bash
+curl localhost:5173/api/ping
+# 期望：和上面 8089 返回同一份内容（说明 Vite 代理生效）
+```
+
+**三条全通再往下。** 任何一条不通，先回第一课修。
 
 ## 2. 本课要动的文件与创建顺序
 
