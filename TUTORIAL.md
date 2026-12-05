@@ -858,9 +858,24 @@ const router = createRouter({
 export default router
 ```
 
-> **动手试试**：在 `routes` 里加一条
-> `{ path: '/test', component: { template: '<div>test page</div>' } }`
-> 然后浏览器访问 `localhost:5173/test`——不用新建文件也能验证路由是否生效。
+> **动手试试**（不用新建文件，最小可验证）：
+>
+> ```js
+> // 1) 顶部 import 里补上 h
+> import { h } from 'vue'
+>
+> // 2) routes 数组里加这一条
+> { path: '/test', component: { render: () => h('div', 'test page') } }
+> ```
+>
+> 浏览器访问 `localhost:5173/test`，应看到 `test page`。验证完删掉这两行即可。
+>
+> ⚠️ **别写成** `component: { template: '<div>test page</div>' }`。
+> Vite 默认用的是 **runtime-only** 版 Vue，它不带模板编译器；
+> `.vue` 文件里的 `<template>` 是构建时被插件编译好的，而字符串模板要等到运行时才编译，
+> 没人编译它。Console 会报：
+> `Component provided template option but runtime compilation is not supported`。
+> 这也是为什么"能写 JSX 的地方"可以塞对象，而这里只能给 `render` 函数。
 
 **这段改动的作用**
 
