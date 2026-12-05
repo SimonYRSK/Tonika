@@ -305,33 +305,24 @@ Tomcat started on port 8080
 新建文件：`src/main/java/io/tonika/HelloController.java`
 
 ```java
-package io.tonika;
+package io.tonika;                                              // 包名：必须和启动类同包，或在它的子包下
 
-import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.GetMapping;      // 用到哪个注解，就 import 哪个类
 import org.springframework.web.bind.annotation.RestController;
 
-@RestController
-public class HelloController {
+@RestController                                                 // 这个类的方法，返回值直接当响应内容
+public class HelloController {                                  // 类名必须和文件名一致
 
-    @GetMapping("/hello")
-    public String hello() {
-        return "hello tonika";
+    @GetMapping("/hello")                                       // 访问 GET /hello 时执行下面这个方法
+    public String hello() {                                     // 无参，返回 String
+        return "hello tonika";                                  // 这行字符串就是浏览器的响应体
     }
 }
 ```
 
-逐行看（每一行都别跳过）：
-
-| 这行 | 在干什么 | 写错会怎样 |
-|---|---|---|
-| `package io.tonika;` | 声明包名。必须和启动类**同包或在其子包**下 | 写出去了，Spring 扫不到，访问 404 |
-| `import ...RestController;` | 引入注解所在的类 | 不写就报`找不到符号: 类 RestController` |
-| `import ...GetMapping;` | 同上 | 不写就报`找不到符号: 类 GetMapping` |
-| `@RestController` | 类注解：方法的返回值**直接当响应内容** | 写成 `@Controller` 会去找模板；没模板引擎时 404 或视图解析报错 |
-| `public class HelloController` | 一个普通类；类名必须和文件名一致 | 不一致编译报错 |
-| `@GetMapping("/hello")` | 方法注解：访问 `/hello` 时调它 | 不写就没有路由，永远是 404 |
-| `public String hello()` | 方法：无参数、返回 `String` | 返回 `void` 就没有响应体 |
-| `return "hello tonika";` | 实际写进响应体的内容 | — |
+> **动手试试**：在 `return` 前加一行
+> `System.out.println("有人访问了 /hello");`
+> 重启后 `curl localhost:8080/hello`，回终端看有没有打印——这是最原始也最可靠的调试方式。
 
 > **为什么是"新建类"而不是"改启动类"**：
 > `@SpringBootApplication` 会扫描**它自己所在包及其子包**，所以只要新类放在 `io.tonika` 下面，
@@ -439,6 +430,8 @@ public Map<String, String> hello() {
 
 ## 4. 往原始工程里加代码（3 个文件）
 
+> 下面代码里的注释是为了讲解。你自己敲的时候，留关键几行注释就行，不用抄全。
+
 > 如果你现在只想"先看到服务器回一句话"，先按 **§3.6** 走一遍（新建一个 HelloController 就够），
 > 再回来加这里的三个文件。
 
@@ -467,27 +460,26 @@ package io.tonika.web;
  * 前端 api/client.js 按这个约定判断成功与否，改这里必须同步改前端。
  */
 public record ApiResponse<T>(int code, String message, T data) {
+    // record：Java 16+ 的数据类语法糖
+    //   → 自动生成「全参构造器 + 访问器(code()/message()/data()) + equals/hashCode/toString」
+    // <T>：类级泛型，data 可以是任何类型，用的时候才指定，如 ApiResponse<PingResult>
 
     public static <T> ApiResponse<T> ok(T data) {
-        return new ApiResponse<>(0, "ok", data);
+        // static  → 不用 new，直接 ApiResponse.ok(...)
+        // <T>     → 方法级泛型，由传入的实参推导出来
+        return new ApiResponse<>(0, "ok", data);   // code=0 是约定俗成的"成功"
     }
 
     public static <T> ApiResponse<T> fail(int code, String message) {
-        return new ApiResponse<>(code, message, null);
+        return new ApiResponse<>(code, message, null);   // 失败时 data 给 null
     }
 }
 ```
 
-逐块看：
-
-| 片段 | 含义 |
-|---|---|
-| `public record ApiResponse<T>(...) {}` | `record` 是 Java 16+ 的**数据类语法糖**，自动生成全参构造器、访问器、`equals/hashCode/toString` |
-| `<T>` | **类级泛型**：`data` 可以装任何类型，用的时候才指定，如 `ApiResponse<PingResult>` |
-| `int code, String message, T data` | 三个字段，同时也是 record 的构造参数 |
-| `public static <T> ApiResponse<T> ok(T data)` | **静态工厂方法**：`static` 表示不用 `new`，直接 `类名.方法名`；`<T>` 是方法级泛型，由实参推导 |
-| `new ApiResponse<>(0, "ok", data)` | `<>` 是**菱形推断**：编译器根据返回类型补全泛型 |
-| `fail(int code, String message)` | 失败壳：`data` 传 `null` |
+> **动手试试**：在 `PingController.ping()` 里临时加一行
+> `System.out.println(ApiResponse.ok("测试"));`
+> 重启后访问接口，终端会打出 `{code, message, data}` 的样子——这就是 record 自动生成的 `toString()`，
+> 能直接看到"壳"里到底装了什么。
 
 **这个文件是什么角色**
 
@@ -518,35 +510,28 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@RestController
-@RequestMapping("/api")
+@RestController                  // 返回值直接序列化成 JSON（不是视图名）
+@RequestMapping("/api")          // 类级前缀：这个类里所有方法的 URL 都加 /api
 public class PingController {
 
-    @GetMapping("/ping")
-    public ApiResponse<PingResult> ping() {
-        return ApiResponse.ok(new PingResult("up", OffsetDateTime.now().toString(), "0.0.1"));
+    @GetMapping("/ping")         // 拼上前缀 → GET /api/ping
+    public ApiResponse<PingResult> ping() {          // 返回"装着 PingResult 的统一壳"
+        return ApiResponse.ok(                       // 调静态工厂造壳，不用 new ApiResponse
+                new PingResult(                      // record 自动生成的全参构造器
+                        "up",                        // status
+                        OffsetDateTime.now().toString(),   // 当前时间对象 → ISO-8601 字符串
+                        "0.0.1"                      // version
+                ));
     }
 
-    /** 字段名必须和前端 PingResult 一致 */
     public record PingResult(String status, String time, String version) {
+        // record：三个字段 → 自动生成构造器 + 访问器 status() / time() / version()
     }
 }
 ```
 
-逐块看：
-
-| 片段 | 含义 |
-|---|---|
-| `@RestController` | 类注解：返回值直接序列化成 JSON |
-| `@RequestMapping("/api")` | **类级 URL 前缀**，这个类里所有方法的路径都加 `/api` |
-| `@GetMapping("/ping")` | **方法级路径**，拼上前缀就是 `GET /api/ping` |
-| `public ApiResponse<PingResult> ping()` | 方法返回"装着 PingResult 的统一壳" |
-| `ApiResponse.ok(...)` | 调静态工厂方法造壳，**不用 `new ApiResponse`** |
-| `new PingResult("up", ...)` | record 自动生成的全参构造器：三个参数对应三个字段 |
-| `OffsetDateTime.now()` | 取当前时间（带时区偏移）的对象 |
-| `.toString()` | 把时间对象转成 ISO-8601 字符串，如 `2026-12-04T17:33:10+08:00` |
-
-**URL 是拼出来的**：类上的 `/api` + 方法上的 `/ping` = `GET /api/ping`。
+> **动手试试**：把 `"0.0.1"` 改成 `"9.9.9"`，重启后 `curl localhost:8080/api/ping`，
+> 看响应里的 `version` 变没变。这就是"改代码 → 重启 → 验证"的最小闭环。
 
 **这个文件是什么角色**
 
@@ -576,43 +561,24 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.web.servlet.MockMvc;
 
-@WebMvcTest(PingController.class)
+@WebMvcTest(PingController.class)     // 只加载 Web 层：不起整机、不连数据库
 class PingControllerTest {
 
     @Autowired
-    private MockMvc mvc;
+    private MockMvc mvc;              // Spring 注入：模拟浏览器发请求的工具，不用 new
 
-    @Test
+    @Test                             // JUnit 5 的标记：下面是一个测试用例
     void pingReturnsUnifiedResponse() throws Exception {
-        mvc.perform(get("/api/ping"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.status").value("up"))
-                .andExpect(jsonPath("$.data.version").value("0.0.1"));
+        mvc.perform(get("/api/ping"))                          // 构造并执行 GET /api/ping
+                .andExpect(status().isOk())                    // 断言 HTTP 200
+                .andExpect(jsonPath("$.code").value(0))        // 断言 JSON 根下 code == 0
+                .andExpect(jsonPath("$.data.status").value("up"));   // 断言 data.status == "up"
     }
 }
 ```
 
-> ⚠️ **Spring Boot 4 的坑**：`@WebMvcTest` 的包从
-> `org.springframework.boot.test.autoconfigure.web.servlet` 变成了
-> `org.springframework.boot.webmvc.test.autoconfigure`。
-> 抄老教程会编译报"程序包不存在"。`MockMvc` 本身还在原来的 `org.springframework.test.web.servlet`。
-
-逐行看：
-
-| 片段 | 含义 |
-|---|---|
-| `@WebMvcTest(PingController.class)` | 只加载 Web 层（不起整机、不连数据库），括号里限定只装配这一个控制器 |
-| `@Autowired private MockMvc mvc;` | 让 Spring 把 `MockMvc` 注入进来——它是"模拟浏览器发请求"的工具，不用 `new` |
-| `@Test` | JUnit 5 的标记：下面这个方法是一个测试用例 |
-| `void pingReturnsUnifiedResponse()` | 测试方法名，习惯写成"测什么 + 期望什么" |
-| `throws Exception` | 方法里可能抛异常，签名上声明掉，省去 try-catch |
-| `mvc.perform(get("/api/ping"))` | 构造一个 `GET /api/ping` 请求并执行 |
-| `.andExpect(status().isOk())` | 断言 HTTP 状态码是 200 |
-| `.andExpect(jsonPath("$.code").value(0))` | 断言响应 JSON 里 `code` 等于 0；`$` 表示根，`.` 取字段 |
-| `jsonPath("$.data.status").value("up")` | 断言嵌套字段 `data.status` 的值 |
-
-> 注意：`@WebMvcTest` 的包在 Spring Boot 4 里是 `org.springframework.boot.webmvc.test.autoconfigure`，抄老教程会编译失败。
+> **动手试试**：把第一个断言里的 `0` 改成 `1`，跑 `./mvnw test`，看它怎么红；
+> 改回来再跑，绿。这是理解"测试在保护接口契约"最快的方式。
 
 **这个文件是什么角色**
 
@@ -704,7 +670,8 @@ pnpm dev
 
 ```vue
 <script setup>
-import { RouterView } from 'vue-router'
+// <script setup>：组合式 API 的简写，块里的顶层变量/函数自动能在模板里用，不用 return
+import { RouterView } from 'vue-router'   // 路由出口组件
 </script>
 
 <template>
@@ -714,13 +681,14 @@ import { RouterView } from 'vue-router'
   </header>
 
   <main class="page">
-    <RouterView />
+    <RouterView />   <!-- 当前 URL 匹配到哪个页面组件，就渲染在这里 -->
   </main>
 </template>
 
 <style>
+/* 注意没有 scoped —— 这是全局样式；加了 scoped 就只作用于本组件 */
 :root {
-  --ink: #1f2328;
+  --ink: #1f2328;    /* CSS 变量：别的组件可以 var(--ink) 直接用 */
   --muted: #6b7280;
   --line: #e5e7eb;
   --paper: #fbfaf7;
@@ -749,15 +717,7 @@ body {
 </style>
 ```
 
-逐块看：
-
-| 片段 | 含义 |
-|---|---|
-| `<script setup>` | 组合式 API 的简写：块里的顶层变量/导入自动对模板可用，不用 `return` |
-| `import { RouterView } from 'vue-router'` | 引入路由出口组件 |
-| `<RouterView />` | 占位符：当前 URL 匹配到哪个页面组件，就渲染在这里 |
-| `<style>`（没有 `scoped`） | **全局**样式；加了 `scoped` 就只作用于本组件 |
-| `:root { --ink: ... }` | 挂在根元素上，定义全局 CSS 变量，所有页面都能 `var(--ink)` |
+> **动手试试**：把 `<RouterView />` 临时删掉，页面就只剩顶栏——这直观说明"壳"和"页面"是两回事。改回来即可。
 
 **这段改动的作用**
 
@@ -773,33 +733,32 @@ body {
 
 ```vue
 <script setup>
-import { ref } from 'vue'
+import { ref } from 'vue'                        // ref = 创建"响应式变量"的函数
+import { api } from '@/api/client'               // @ 是 src 的别名
 
-import { api } from '@/api/client'
-
-const connState = ref('idle')
-const ping = ref(null)
+const connState = ref('idle')                    // 响应式变量，初值 'idle'
+const ping = ref(null)                           // 先放 null，请求成功后再赋对象
 const errorMessage = ref('')
 
-const fileName = ref('')
-const fileSizeMb = ref(0)
+const fileName = ref('')                         // 选中的文件名
+const fileSizeMb = ref(0)                        // 文件大小（MB）
 
-// 关键：点按钮才发请求，不在 onMounted 里打网络。
-// 这样组件测试可以纯本地跑，不用 mock fetch。
+// 注意：这是"点按钮才发请求"，不是 onMounted 自动请求。
+// 好处：组件测试直接 mount 就行，不用 mock 网络。
 async function checkBackend() {
-  connState.value = 'loading'
+  connState.value = 'loading'                    // JS 里读写 ref 必须带 .value
   errorMessage.value = ''
   try {
-    ping.value = await api.ping()
+    ping.value = await api.ping()                // await：等请求返回
     connState.value = 'ok'
-  } catch (e) {
+  } catch (e) {                                  // 请求失败走这里
     errorMessage.value = e instanceof Error ? e.message : '未知错误'
     connState.value = 'error'
   }
 }
 
 function onFileChange(event) {
-  const file = event.target.files?.[0]
+  const file = event.target.files?.[0]           // ?. 可选链：没选文件就是 undefined
   if (!file) {
     fileName.value = ''
     fileSizeMb.value = 0
@@ -821,10 +780,12 @@ function onFileChange(event) {
     <p class="hint">前端 → Vite 代理 /api → SpringBoot 8080</p>
 
     <button class="btn" :disabled="connState === 'loading'" @click="checkBackend">
+      <!-- :disabled 是 v-bind 简写；@click 是 v-on:click 简写 -->
       {{ connState === 'loading' ? '检测中…' : '检查后端' }}
     </button>
 
     <p v-if="connState === 'ok' && ping" class="ok">
+      <!-- v-if：条件不满足时，元素根本不进 DOM -->
       通！后端状态 {{ ping.status }}，版本 {{ ping.version }}，服务器时间 {{ ping.time }}
     </p>
     <p v-else-if="connState === 'error'" class="err">
@@ -844,53 +805,29 @@ function onFileChange(event) {
 </template>
 
 <style scoped>
+/* scoped：样式只作用于这个组件 */
 .title { margin: 0 0 8px; font-size: 24px; }
 .lead { color: var(--muted); margin: 0 0 24px; line-height: 1.7; }
-
-.card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fff;
-  padding: 20px 22px;
-  margin-bottom: 18px;
-}
+.card { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 20px 22px; margin-bottom: 18px; }
 .card h2 { margin: 0 0 6px; font-size: 16px; }
-
 .hint { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
-
-.btn {
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
-  border-radius: 6px;
-  padding: 8px 16px;
-  font-size: 14px;
-  cursor: pointer;
-}
+.btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
 .btn:disabled { opacity: 0.6; cursor: default; }
-
 .ok { color: #1a7f37; font-size: 14px; margin: 12px 0 0; line-height: 1.6; }
 .err { color: #b42318; font-size: 14px; margin: 12px 0 0; line-height: 1.6; }
 </style>
 ```
 
-逐块看：
-
-| 片段 | 含义 |
-|---|---|
-| `import { ref } from 'vue'` | 引入"响应式变量"的创建函数 |
-| `import { api } from '@/api/client'` | 引入请求方法集合；`api` 是个对象，每个方法对应一个接口 |
-| `const connState = ref('idle')` | 创建响应式变量，初值 `'idle'` |
-| `const ping = ref(null)` | 另一个响应式变量，先放 `null`，请求成功后再赋对象 |
-| `.value` | 在 JS 里读写 ref 必须走 `.value`；**模板里自动解包，不用写** |
-| `@click="checkBackend"` | 点击事件绑定，等价 `v-on:click` |
-| `:disabled="..."` | 属性绑定，等价 `v-bind:disabled`（`:` 是简写） |
-| `v-if` / `v-else-if` | 条件渲染：不满足的元素根本不进 DOM |
-| `{{ ping.status }}` | 文本插值 |
-| `@change="onFileChange"` | 选择文件后触发 |
-| `async function` + `await` | 异步函数：`await` 等请求返回，只能出现在 `async` 里 |
-| `try { } catch (e) { }` | 出错走 catch，`e` 是被抛出的错误 |
-| `e instanceof Error` | 判断是不是标准 Error 对象（有些网络错误不是） |
+> **动手试试**（这是理解 `ref` 最快的方式）：
+>
+> ```js
+> console.log(ref('idle'))      // 打印出来是 { value: 'idle' } 之类的一个对象
+> console.log(connState)        // 同样是个对象
+> console.log(connState.value)  // 才是 'idle' 本身
+> ```
+>
+> 打开浏览器 DevTools → Console 看。你会明白：`ref` 返回的不是原始值，而是一个**带 `.value` 的包装对象**；
+> 模板里写 `{{ connState }}` 时 Vue 自动取 `.value`，所以不用写 `.value`。
 
 **这个文件是什么角色**
 
@@ -907,27 +844,23 @@ function onFileChange(event) {
 原来是 `routes: []`，加上首页：
 
 ```js
-import { createRouter, createWebHistory } from 'vue-router'
-
-import HomeView from '@/views/HomeView.vue'
+import { createRouter, createWebHistory } from 'vue-router'   // 路由工厂 + History 模式
+import HomeView from '@/views/HomeView.vue'                    // 首页组件
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
-  routes: [{ path: '/', name: 'home', component: HomeView }],
+  history: createWebHistory(import.meta.env.BASE_URL),         // URL 里不带 #
+  routes: [
+    { path: '/', name: 'home', component: HomeView },          // URL → 组件
+    // name 是路由名，以后可以 router.push({ name: 'home' })
+  ],
 })
 
 export default router
 ```
 
-逐行看：
-
-| 片段 | 含义 |
-|---|---|
-| `createWebHistory(import.meta.env.BASE_URL)` | 用浏览器 History 模式（URL 里没有 `#`） |
-| `routes: [{ path: '/', name: 'home', component: HomeView }]` | URL `/` 对应 HomeView 组件 |
-| `name: 'home'` | 路由名，以后可 `router.push({ name: 'home' })` |
-| `component: HomeView` | 也可以写成 `() => import('@/views/HomeView.vue')`，做懒加载 |
-| `export default router` | 导出给 `main.js` 挂到 app 上 |
+> **动手试试**：在 `routes` 里加一条
+> `{ path: '/test', component: { template: '<div>test page</div>' } }`
+> 然后浏览器访问 `localhost:5173/test`——不用新建文件也能验证路由是否生效。
 
 **这段改动的作用**
 
@@ -963,64 +896,46 @@ export default router
 
 ```js
 export const config = {
-  apiBase: '/api',
-  allowedAudioTypes: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],
-  maxDurationSec: 480,
+  apiBase: '/api',                                                   // 所有请求的统一前缀
+  allowedAudioTypes: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],      // 允许的音频格式
+  maxDurationSec: 480,                                               // 时长上限（秒）
 }
 ```
 
-逐行看：
-
-| 片段 | 含义 |
-|---|---|
-| `export const config = { ... }` | 导出一个常量对象，全局共用；`export` 是 ES Module 语法 |
-| `apiBase: '/api'` | 所有请求的统一前缀，配合 Vite 代理转发到 8080 |
-| `allowedAudioTypes` / `maxDurationSec` | 业务配置，等 P1/P2 用到时直接读 |
-
-> JS 里没有 `as const`——对象就是普通对象，字段被改了不会被拦。
+> **动手试试**：在 `main.js` 里加一行 `console.log(config)`，浏览器 Console 里能看到整个对象。
+> 这招适用于任何"这个变量到底长啥样"的疑问。
 
 `src/api/client.js`：
 
 ```js
 import { config } from '@/config'
 
+// 所有接口都走这里；加接口 = 在下面 api 对象里加一个方法
 async function request(path, init) {
-  const res = await fetch(`${config.apiBase}${path}`, {
-    ...init,
+  const res = await fetch(`${config.apiBase}${path}`, {     // 拼成 /api/xxx
+    ...init,                                                // 展开：合并调用方传的配置
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    // ?. 可选链：init 为空就不再往下取；?? 空值合并：取不到就用 {}
   })
-  if (!res.ok) {
+  if (!res.ok) {                                            // HTTP 状态码不在 2xx
     throw new Error(`请求失败：HTTP ${res.status}`)
   }
 
-  const body = await res.json()
-  if (body.code !== 0) {
+  const body = await res.json()                             // 响应体 → 对象
+  if (body.code !== 0) {                                    // 业务错误：约定 code=0 才成功
     throw new Error(body.message || '业务错误')
   }
-  return body.data
+  return body.data                                          // 只把 data 交给页面
 }
 
 export const api = {
-  ping: () => request('/ping'),
+  ping: () => request('/ping'),                             // 一个方法 = 一个接口
 }
 ```
 
-逐块看：
-
-| 片段 | 含义 |
-|---|---|
-| `import { config } from '@/config'` | `@` 是 `src` 的别名，在 `vite.config.js` 里配的 |
-| `async function request(path, init)` | 异步函数；`init` 是可选的 fetch 配置 |
-| `...init` | 展开运算符：把调用方传的配置合并进 fetch 参数 |
-| `...(init?.headers ?? {})` | `?.` 可选链（init 为空就停下）；`??` 空值合并（取不到用 `{}`） |
-| `if (!res.ok) throw` | HTTP 状态码不在 2xx 就抛错 |
-| `const body = await res.json()` | 把响应体解析成对象 |
-| `if (body.code !== 0) throw` | 业务错误：后端约定 `code === 0` 才是成功 |
-| `return body.data` | 只把真正的数据交给调用方，页面不用关心外壳 |
-| `export const api = { ping: () => ... }` | 一个方法对应一个接口，加接口就在这里加一行 |
-
-> **JS 没有 `interface`**，响应的形状靠约定：后端 `code=0` 表示成功、数据在 `data` 里。
-> 这个约定写在 `ApiResponse.java` 的注释里，两边要一起改。
+> **动手试试**：在浏览器 Console 里直接跑
+> `fetch('/api/ping').then(r => r.json()).then(console.log)`
+> 你会看到后端返回的完整外壳 `{code, message, data}`——这就是 `client.js` 里解包的东西。
 
 **这两个文件各是什么角色**
 
@@ -1074,28 +989,22 @@ describe('HomeView', () => {
 export default defineConfig({
   plugins: [vue(), vueDevTools()],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },   // @ → src
   },
   server: {
-    port: 5173,
+    port: 5173,                                    // 开发服务器端口
     proxy: {
-      '/api': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
+      '/api': {                                    // 凡是 /api 开头的请求
+        target: 'http://localhost:8080',           // 转给后端
+        changeOrigin: true,                        // 转发时改 Host 头，避免后端来源校验失败
       },
     },
   },
 })
 ```
 
-逐行看：
-
-| 片段 | 含义 |
-|---|---|
-| `server.port: 5173` | 开发服务器端口 |
-| `proxy['/api']` | 凡是 `/api` 开头的请求，交给下面这个规则 |
-| `target: 'http://localhost:8080'` | 转发到后端 |
-| `changeOrigin: true` | 转发时把 Host 头改成目标地址，避免后端做来源校验时失败 |
+> **动手试试**：把 `target` 改成 `http://localhost:8081`（没人监听），页面点"检查后端"会报
+> `Failed to fetch`——这证明请求确实是经过代理转发出去的，不是浏览器直接打 8080。
 
 ### 7.2 为什么用代理而不是后端开 CORS
 
@@ -1152,13 +1061,15 @@ mysql -u root -e "show databases;"            # 看到 tonika
 骨架阶段后端**不连数据库**。到 P3 需要存分析结果时，才在 `pom.xml` 加：
 
 ```xml
-<!-- SQL 驱动 -->
+<!-- SQL 驱动：让 JVM 能跟 MySQL 说话；runtime 表示编译期不需要它 -->
 <dependency>
   <groupId>com.mysql</groupId>
   <artifactId>mysql-connector-j</artifactId>
   <scope>runtime</scope>
 </dependency>
-<!-- MyBatis-Plus：Spring Boot 4 要用 boot4 版本 -->
+
+<!-- ORM starter：把 MyBatis-Plus 自动装配进 Spring，提供 BaseMapper 等 -->
+<!-- 注意：普通的 mybatis-plus-boot-starter 是给 Spring Boot 2/3 的，SB4 必须用这个 boot4 版本 -->
 <dependency>
   <groupId>com.baomidou</groupId>
   <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
@@ -1166,22 +1077,16 @@ mysql -u root -e "show databases;"            # 看到 tonika
 </dependency>
 ```
 
-两个依赖各管一段：
-
-| 依赖 | 角色 |
-|---|---|
-| `mysql-connector-j` | **数据库驱动**：让 JVM 能跟 MySQL 说话，`scope=runtime` 表示编译期不需要它 |
-| `mybatis-plus-spring-boot4-starter` | **ORM  starter**：把 MyBatis-Plus 自动装配进 Spring，提供 `BaseMapper` 等 |
-
 > ⚠️ 这里有个真实坑：MyBatis-Plus 的 `mybatis-plus-boot-starter` 是给 Spring Boot 2/3 的，
 > **在 Spring Boot 4 上必须用 `mybatis-plus-spring-boot4-starter`**（3.5.19 已验证存在且可下载）。
 
 再在 `application.properties` 加：
 
 ```properties
+# jdbc:mysql://主机:端口/库名?字符集&时区
 spring.datasource.url=jdbc:mysql://localhost:3306/tonika?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
-spring.datasource.username=root
-spring.datasource.password=
+spring.datasource.username=root          # Homebrew 安装的 MySQL 默认是 root
+spring.datasource.password=              # 默认没有密码，所以留空
 spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
 ```
 
