@@ -320,13 +320,18 @@ public class HelloController {
 }
 ```
 
-三行关键内容，各自的作用：
+逐行看（每一行都别跳过）：
 
-| 这行 | 作用 | 写错的后果 |
+| 这行 | 在干什么 | 写错会怎样 |
 |---|---|---|
-| `package io.tonika;` | 必须和启动类**同包或子包** | 写出去了，Spring 扫不到，访问 404 |
-| `@RestController` | 方法的返回值直接当响应内容 | 写成 `@Controller` 会去找模板；没装模板引擎时表现为 404 或视图解析报错 |
-| `@GetMapping("/hello")` | 访问 `/hello` 时调这个方法 | 不写就不知道怎么触发，等于没接口 |
+| `package io.tonika;` | 声明包名。必须和启动类**同包或在其子包**下 | 写出去了，Spring 扫不到，访问 404 |
+| `import ...RestController;` | 引入注解所在的类 | 不写就报`找不到符号: 类 RestController` |
+| `import ...GetMapping;` | 同上 | 不写就报`找不到符号: 类 GetMapping` |
+| `@RestController` | 类注解：方法的返回值**直接当响应内容** | 写成 `@Controller` 会去找模板；没模板引擎时 404 或视图解析报错 |
+| `public class HelloController` | 一个普通类；类名必须和文件名一致 | 不一致编译报错 |
+| `@GetMapping("/hello")` | 方法注解：访问 `/hello` 时调它 | 不写就没有路由，永远是 404 |
+| `public String hello()` | 方法：无参数、返回 `String` | 返回 `void` 就没有响应体 |
+| `return "hello tonika";` | 实际写进响应体的内容 | — |
 
 > **为什么是"新建类"而不是"改启动类"**：
 > `@SpringBootApplication` 会扫描**它自己所在包及其子包**，所以只要新类放在 `io.tonika` 下面，
@@ -473,6 +478,17 @@ public record ApiResponse<T>(int code, String message, T data) {
 }
 ```
 
+逐块看：
+
+| 片段 | 含义 |
+|---|---|
+| `public record ApiResponse<T>(...) {}` | `record` 是 Java 16+ 的**数据类语法糖**，自动生成全参构造器、访问器、`equals/hashCode/toString` |
+| `<T>` | **类级泛型**：`data` 可以装任何类型，用的时候才指定，如 `ApiResponse<PingResult>` |
+| `int code, String message, T data` | 三个字段，同时也是 record 的构造参数 |
+| `public static <T> ApiResponse<T> ok(T data)` | **静态工厂方法**：`static` 表示不用 `new`，直接 `类名.方法名`；`<T>` 是方法级泛型，由实参推导 |
+| `new ApiResponse<>(0, "ok", data)` | `<>` 是**菱形推断**：编译器根据返回类型补全泛型 |
+| `fail(int code, String message)` | 失败壳：`data` 传 `null` |
+
 **这个文件是什么角色**
 
 后端的**返回格式契约**——所有接口都返回 `ApiResponse<X>`，前端才能用一套逻辑判断成功/失败。
@@ -517,9 +533,20 @@ public class PingController {
 }
 ```
 
-> 这几行的语法（泛型、静态方法、record）逐条解释见 **§12.1**。
+逐块看：
 
-两个注解：`@RestController` = 返回值直接转 JSON；`@GetMapping("/ping")` = `GET /api/ping` 打到这里（`/api` 来自类上的 `@RequestMapping`）。
+| 片段 | 含义 |
+|---|---|
+| `@RestController` | 类注解：返回值直接序列化成 JSON |
+| `@RequestMapping("/api")` | **类级 URL 前缀**，这个类里所有方法的路径都加 `/api` |
+| `@GetMapping("/ping")` | **方法级路径**，拼上前缀就是 `GET /api/ping` |
+| `public ApiResponse<PingResult> ping()` | 方法返回"装着 PingResult 的统一壳" |
+| `ApiResponse.ok(...)` | 调静态工厂方法造壳，**不用 `new ApiResponse`** |
+| `new PingResult("up", ...)` | record 自动生成的全参构造器：三个参数对应三个字段 |
+| `OffsetDateTime.now()` | 取当前时间（带时区偏移）的对象 |
+| `.toString()` | 把时间对象转成 ISO-8601 字符串，如 `2026-12-04T17:33:10+08:00` |
+
+**URL 是拼出来的**：类上的 `/api` + 方法上的 `/ping` = `GET /api/ping`。
 
 **这个文件是什么角色**
 
@@ -570,6 +597,22 @@ class PingControllerTest {
 > `org.springframework.boot.test.autoconfigure.web.servlet` 变成了
 > `org.springframework.boot.webmvc.test.autoconfigure`。
 > 抄老教程会编译报"程序包不存在"。`MockMvc` 本身还在原来的 `org.springframework.test.web.servlet`。
+
+逐行看：
+
+| 片段 | 含义 |
+|---|---|
+| `@WebMvcTest(PingController.class)` | 只加载 Web 层（不起整机、不连数据库），括号里限定只装配这一个控制器 |
+| `@Autowired private MockMvc mvc;` | 让 Spring 把 `MockMvc` 注入进来——它是"模拟浏览器发请求"的工具，不用 `new` |
+| `@Test` | JUnit 5 的标记：下面这个方法是一个测试用例 |
+| `void pingReturnsUnifiedResponse()` | 测试方法名，习惯写成"测什么 + 期望什么" |
+| `throws Exception` | 方法里可能抛异常，签名上声明掉，省去 try-catch |
+| `mvc.perform(get("/api/ping"))` | 构造一个 `GET /api/ping` 请求并执行 |
+| `.andExpect(status().isOk())` | 断言 HTTP 状态码是 200 |
+| `.andExpect(jsonPath("$.code").value(0))` | 断言响应 JSON 里 `code` 等于 0；`$` 表示根，`.` 取字段 |
+| `jsonPath("$.data.status").value("up")` | 断言嵌套字段 `data.status` 的值 |
+
+> 注意：`@WebMvcTest` 的包在 Spring Boot 4 里是 `org.springframework.boot.webmvc.test.autoconfigure`，抄老教程会编译失败。
 
 **这个文件是什么角色**
 
@@ -701,6 +744,16 @@ body {
 </style>
 ```
 
+逐块看：
+
+| 片段 | 含义 |
+|---|---|
+| `<script setup lang="ts">` | 组合式 API 的简写：块里的顶层变量/导入自动对模板可用，不用 `return`；`lang="ts"` 表示 TypeScript（去掉就是 JS） |
+| `import { RouterView } from 'vue-router'` | 引入路由出口组件 |
+| `<RouterView />` | 占位符：当前 URL 匹配到哪个页面组件，就渲染在这里 |
+| `<style>`（没有 `scoped`） | **全局**样式；加了 `scoped` 就只作用于本组件 |
+| `:root { --ink: ... }` | 挂在根元素上，定义全局 CSS 变量，所有页面都能 `var(--ink)` |
+
 **这段改动的作用**
 
 `App.vue` 从"一个页面"退化成**壳**：顶栏 + 一个 `<RouterView />` 占位。
@@ -819,7 +872,24 @@ function onFileChange(event: Event) {
 </style>
 ```
 
-> `ref`、泛型、`type` 这些写法逐条解释见 **§12.2**。
+逐块看：
+
+| 片段 | 含义 |
+|---|---|
+| `import { ref } from 'vue'` | 引入"响应式变量"的创建函数 |
+| `import { api, type PingResult }` | `api` 是请求方法集合；`type` 前缀表示只导入类型，**编译后消失** |
+| `type ConnState = 'idle' \| ...` | **联合类型**：这个变量只能是这四个字符串之一 |
+| `const connState = ref<ConnState>('idle')` | 创建响应式变量；`<ConnState>` 是类型标注，运行时不存在 |
+| `ref<PingResult \| null>(null)` | 允许为 `null`——请求还没成功时就是 null |
+| `.value` | 在 JS/TS 里读写 ref 必须走 `.value`；**模板里自动解包，不用写** |
+| `@click="checkBackend"` | 点击事件绑定，等价 `v-on:click` |
+| `:disabled="..."` | 属性绑定，等价 `v-bind:disabled`（`:` 是简写） |
+| `v-if` / `v-else-if` | 条件渲染：不满足的元素根本不进 DOM |
+| `{{ ping.status }}` | 文本插值 |
+| `@change="onFileChange"` | 选择文件后触发 |
+| `async function` + `await` | 异步函数：`await` 等请求返回，只能出现在 `async` 里 |
+| `try { } catch (e) { }` | 出错走 catch，`e` 是被抛出的错误 |
+| `e instanceof Error` | 判断是不是标准 Error 对象（有些网络错误不是） |
 
 **这个文件是什么角色**
 
@@ -847,6 +917,16 @@ const router = createRouter({
 
 export default router
 ```
+
+逐行看：
+
+| 片段 | 含义 |
+|---|---|
+| `createWebHistory(import.meta.env.BASE_URL)` | 用浏览器 History 模式（URL 里没有 `#`） |
+| `routes: [{ path: '/', name: 'home', component: HomeView }]` | URL `/` 对应 HomeView 组件 |
+| `name: 'home'` | 路由名，以后可 `router.push({ name: 'home' })` |
+| `component: HomeView` | 也可以写成 `() => import('@/views/HomeView.vue')`，做懒加载 |
+| `export default router` | 导出给 `main.ts` 挂到 app 上 |
 
 **这段改动的作用**
 
@@ -888,6 +968,15 @@ export const config = {
 } as const
 ```
 
+逐行看：
+
+| 片段 | 含义 |
+|---|---|
+| `export const config = { ... }` | 导出一个常量对象，全局共用 |
+| `as const` | TypeScript 的"字面量常量"断言：字段变只读，类型是具体值而不是宽泛的 string |
+| `apiBase: '/api'` | 所有请求的统一前缀，配合 Vite 代理转发到 8080 |
+| `allowedAudioTypes` / `maxDurationSec` | 业务配置，等 P1/P2 用到时直接读 |
+
 `src/api/client.ts`：
 
 ```ts
@@ -925,7 +1014,19 @@ export const api = {
 }
 ```
 
-> 类型标注看不懂，或者想改用 JS：见 **§12.2 / §12.3**。
+逐块看：
+
+| 片段 | 含义 |
+|---|---|
+| `export interface ApiResponse<T>` | 描述后端响应的**形状**，和 Java 的 `ApiResponse` 一一对应 |
+| `async function request<T>(path: string, init?: RequestInit)` | 泛型异步函数：`<T>` 决定返回类型；`init?` 表示可选参数 |
+| `...init` | 展开运算符：把调用方传的配置合并进 fetch 参数 |
+| `...(init?.headers ?? {})` | `?.` 可选链（init 为空就不往下取）；`??` 空值合并（取不到用 `{}`） |
+| `if (!res.ok) throw` | HTTP 状态码不在 2xx 就抛错 |
+| `const body = await res.json()` | 把响应体解析成对象 |
+| `if (body.code !== 0) throw` | 业务错误：后端约定 `code === 0` 才是成功 |
+| `return body.data` | 只把真正的数据交给调用方，页面不用关心外壳 |
+| `export const api = { ping: () => ... }` | 一个方法对应一个接口，加接口就在这里加一行 |
 
 **这两个文件各是什么角色**
 
@@ -992,6 +1093,15 @@ export default defineConfig({
   },
 })
 ```
+
+逐行看：
+
+| 片段 | 含义 |
+|---|---|
+| `server.port: 5173` | 开发服务器端口 |
+| `proxy['/api']` | 凡是 `/api` 开头的请求，交给下面这个规则 |
+| `target: 'http://localhost:8080'` | 转发到后端 |
+| `changeOrigin: true` | 转发时把 Host 头改成目标地址，避免后端做来源校验时失败 |
 
 ### 7.2 为什么用代理而不是后端开 CORS
 
@@ -1061,6 +1171,13 @@ mysql -u root -e "show databases;"            # 看到 tonika
   <version>3.5.19</version>
 </dependency>
 ```
+
+两个依赖各管一段：
+
+| 依赖 | 角色 |
+|---|---|
+| `mysql-connector-j` | **数据库驱动**：让 JVM 能跟 MySQL 说话，`scope=runtime` 表示编译期不需要它 |
+| `mybatis-plus-spring-boot4-starter` | **ORM  starter**：把 MyBatis-Plus 自动装配进 Spring，提供 `BaseMapper` 等 |
 
 > ⚠️ 这里有个真实坑：MyBatis-Plus 的 `mybatis-plus-boot-starter` 是给 Spring Boot 2/3 的，
 > **在 Spring Boot 4 上必须用 `mybatis-plus-spring-boot4-starter`**（3.5.19 已验证存在且可下载）。
@@ -1342,250 +1459,7 @@ frontend/
 
 ---
 
-## 12. 代码逐行解释（忘了语法回来看这里）
-
-> 这一节不是让你背，是"看到不懂的那一行时能查到"。
-> Java 看 12.1，Vue 看 12.2，想改用 JS 看 12.3。
-
-### 12.1 Java：从 `ApiResponse` 到 `ping()`
-
-先看这两行：
-
-```java
-public ApiResponse<PingResult> ping() {
-    return ApiResponse.ok(new PingResult("up", OffsetDateTime.now().toString(), "0.0.1"));
-}
-```
-
-逐块拆开：
-
-| 片段 | 含义 |
-|---|---|
-| `public` | 访问修饰符：包外也能调用 |
-| `ApiResponse<PingResult>` | **返回类型**。`ApiResponse<T>` 是泛型类，`<PingResult>` 表示"这次 `data` 字段里装的是 PingResult" |
-| `ping()` | 方法名，括号里是参数列表（这里是空的） |
-| `ApiResponse.ok(...)` | 调用 `ApiResponse` 类上的**静态方法** `ok`。静态 = 不用 `new`，直接 `类名.方法名` |
-| `new PingResult(...)` | 新建一个 `PingResult` 对象 |
-| `"up"`、`"0.0.1"` | 字符串字面量，分别对应 status 和 version 两个字段 |
-| `OffsetDateTime.now()` | 取当前时间（带时区偏移），返回一个对象 |
-| `.toString()` | 把时间对象转成字符串，如 `2026-12-04T17:33:10+08:00` |
-
-再看 `ok` 方法本体：
-
-```java
-public static <T> ApiResponse<T> ok(T data) {
-    return new ApiResponse<>(0, "ok", data);
-}
-```
-
-| 片段 | 含义 |
-|---|---|
-| `static` | 静态方法：属于类，不属于某个对象，所以能直接 `ApiResponse.ok(...)` |
-| `<T>` | **泛型方法声明**：这个方法自己引入一个类型参数 T，调用时由参数推导 |
-| `T data` | 参数类型是 T（传 `PingResult`，T 就是 `PingResult`） |
-| `ApiResponse<T>` | 返回值也带同一个 T，保证"进去什么、出来还是什么" |
-| `new ApiResponse<>(...)` | `<>` 叫**菱形推断**：编译器从上下文猜出 T，不用再写一遍 |
-
-**为什么调用方不用 `new ApiResponse`**：`ok` 是个"工厂方法"，把"构造对象 + 填 code/message"包起来。调用方只关心数据，这就是"统一响应壳"的落地方式。
-
-再看建壳的两个类：
-
-```java
-public record ApiResponse<T>(int code, String message, T data) {}
-
-public record PingResult(String status, String time, String version) {}
-```
-
-`record` 是 Java 16+ 的语法糖，等价于"一个不可变的数据类"。编译器自动生成三样东西：
-
-1. **全参构造器** → 所以能 `new PingResult("up", "...", "0.0.1")`
-2. **访问器** → `p.status()`（注意：不是 `getStatus()`）
-3. **`equals` / `hashCode` / `toString`**
-
-`ApiResponse` 上的 `<T>` 是**类级泛型**，所以它可以装任何东西：`ApiResponse<PingResult>`、`ApiResponse<List<Song>>`。
-
-注解不是语法，是"给框架看的标签"：
-
-| 注解 | 谁读它 | 效果 |
-|---|---|---|
-| `@SpringBootApplication` | Spring 启动时 | 开启组件扫描 + 自动配置（三合一） |
-| `@RestController` | Spring MVC | 这个类的方法返回值**直接写进响应体**，不走模板 |
-| `@RequestMapping("/api")` | Spring MVC | 类里所有方法的 URL 都加 `/api` 前缀 |
-| `@GetMapping("/ping")` | Spring MVC | 把 `GET /api/ping` 绑到这个方法 |
-
-**一句口诀**：类上加前缀，方法上加路径，拼起来才是完整 URL。
-
-### 12.2 Vue：从 `ref` 到模板
-
-```vue
-<script setup lang="ts">
-import { ref } from 'vue'
-import { api, type PingResult } from '@/api/client'
-
-type ConnState = 'idle' | 'loading' | 'ok' | 'error'
-
-const connState = ref<ConnState>('idle')
-const ping = ref<PingResult | null>(null)
-const errorMessage = ref('')
-```
-
-| 片段 | 含义 |
-|---|---|
-| `<script setup>` | Vue 3 组合式 API 的简写：这个块里的**顶层变量和函数自动能在模板里用**，不用 `return` |
-| `lang="ts"` | 告诉工具链这个块里是 TypeScript（去掉就是 JS） |
-| `import { ref } from 'vue'` | 从 vue 包里取 `ref` 函数 |
-| `import { api, type PingResult }` | 取两个东西；`type` 前缀表示它只是类型，**编译后会被删掉** |
-| `type ConnState = 'idle' \| ...` | **联合类型**：这个变量只能是这四个字符串之一 |
-| `ref('idle')` | 创建一个**响应式**变量，初值 `'idle'` |
-| `ref<ConnState>('idle')` | 泛型标注：声明"这个 ref 只装 ConnState" |
-| `ref<PingResult \| null>(null)` | 同上，并且允许是 `null`（请求还没成功时就是 null） |
-| `const` | 变量绑定不变；变的是 `ref` 对象里的 `.value` |
-
-**`ref` 只有一条核心规则**：
-
-- 在 **JS/TS 代码里**读写要 `.value`：`connState.value = 'loading'`
-- 在 **模板里**不用 `.value`：`{{ connState }}`，Vue 会自动解包
-
-模板里几个写法：
-
-| 写法 | 含义 |
-|---|---|
-| `@click="checkBackend"` | 绑定点击事件，等价 `v-on:click` |
-| `:disabled="..."` | 绑定属性，等价 `v-bind:disabled`（`:` 是简写） |
-| `v-if` / `v-else-if` | 条件渲染：不满足的元素根本不进 DOM |
-| `{{ ping.status }}` | 插值，把值渲染成文本 |
-| `@change="onFileChange"` | 选择文件后触发 |
-
-函数部分：
-
-```ts
-async function checkBackend() {
-  connState.value = 'loading'
-  errorMessage.value = ''
-  try {
-    ping.value = await api.ping()
-    connState.value = 'ok'
-  } catch (e) {
-    errorMessage.value = e instanceof Error ? e.message : '未知错误'
-    connState.value = 'error'
-  }
-}
-```
-
-| 片段 | 含义 |
-|---|---|
-| `async function` | 异步函数：里面可以用 `await` |
-| `await api.ping()` | 等请求返回结果；`await` 只能出现在 `async` 函数里 |
-| `try { } catch (e) { }` | 出错时走 `catch`，`e` 是被抛出来的错误 |
-| `e instanceof Error` | 判断它是不是标准 Error 对象（有些网络错误不是） |
-
-### 12.3 想用 JS 而不是 TS
-
-**先给结论**：这个项目里 TS 的最大价值是 `api/client.ts` 的类型——它和 Java 的 `ApiResponse` 是镜像，字段改错编译期就报。但如果你现在只想"先跑通、少一层语法"，**用 JS 完全没问题**。
-
-**怎么切**：`.ts` 改 `.js`，`<script setup lang="ts">` 改成 `<script setup>`，删掉所有类型标注，逻辑一行不改。
-
-对照表：
-
-| TypeScript | JavaScript |
-|---|---|
-| `const connState = ref<ConnState>('idle')` | `const connState = ref('idle')` |
-| `type ConnState = 'idle' \| ...` | 删掉（或写成注释） |
-| `ref<PingResult \| null>(null)` | `ref(null)` |
-| `async function request<T>(path: string): Promise<T>` | `async function request(path)` |
-| `import { api, type PingResult }` | `import { api }` |
-| `event.target as HTMLInputElement` | `event.target` |
-
-JS 版的三个文件（逻辑和 TS 版完全一样）：
-
-`src/config.js`
-
-```js
-export const config = {
-  apiBase: '/api',
-  allowedAudioTypes: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],
-  maxDurationSec: 480,
-}
-```
-
-`src/api/client.js`
-
-```js
-import { config } from '@/config'
-
-async function request(path, init) {
-  const res = await fetch(`${config.apiBase}${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-  })
-  if (!res.ok) {
-    throw new Error(`请求失败：HTTP ${res.status}`)
-  }
-
-  const body = await res.json()
-  if (body.code !== 0) {
-    throw new Error(body.message || '业务错误')
-  }
-  return body.data
-}
-
-export const api = {
-  ping: () => request('/ping'),
-}
-```
-
-`src/views/HomeView.vue` 的 script 部分：
-
-```vue
-<script setup>
-import { ref } from 'vue'
-import { api } from '@/api/client'
-
-const connState = ref('idle')
-const ping = ref(null)
-const errorMessage = ref('')
-
-const fileName = ref('')
-const fileSizeMb = ref(0)
-
-async function checkBackend() {
-  connState.value = 'loading'
-  errorMessage.value = ''
-  try {
-    ping.value = await api.ping()
-    connState.value = 'ok'
-  } catch (e) {
-    errorMessage.value = e instanceof Error ? e.message : '未知错误'
-    connState.value = 'error'
-  }
-}
-
-function onFileChange(event) {
-  const file = event.target.files?.[0]
-  if (!file) {
-    fileName.value = ''
-    fileSizeMb.value = 0
-    return
-  }
-  fileName.value = file.name
-  fileSizeMb.value = Number((file.size / 1024 / 1024).toFixed(2))
-}
-</script>
-```
-
-**代价说清楚**：
-
-| | TypeScript | JavaScript |
-|---|---|---|
-| 写起来 | 多一层类型标注 | 少一层，更快上手 |
-| 出错时机 | 编译期就报（`pnpm build`） | 运行时才发现 |
-| 别人接手 | 类型即文档 | 得读代码猜 |
-
-**建议**：先按 JS 写通，等你觉得"改接口时总漏字段"烦了，再把 `api/client.js` 换回 TS——不用一次到位。
-
----
-
-## 13. 下一步
+## 12. 下一步
 
 骨架通了以后，按 [PLAN.md](PLAN.md) 的 P1 → P8 往下走。
 下一个文件是 `frontend/src/workers/chroma.worker.ts`（P2 的音频特征提取）。
