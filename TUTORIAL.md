@@ -731,6 +731,19 @@ body {
 
 ### 6.2 新建 `src/views/HomeView.vue`
 
+> ⚠️ **先建它依赖的两个文件，否则 Vite 会立刻报错。**
+> `HomeView.vue` 里 `import { api } from '@/api/client'` 引用的文件此刻还不存在，
+> 按顺序往下写会看到：
+>
+> ```text
+> [plugin:vite:import-analysis] Failed to resolve import "@/api/client"
+> from "src/views/HomeView.vue". Does the file exist?
+> ```
+>
+> **解决**：先跳到 **§6.5** 把 `src/config.js` 和 `src/api/client.js` 建好，再回来复制这段代码。
+> 这不是你写错了，是教程的先后顺序问题。
+
+
 ```vue
 <script setup>
 import { ref } from 'vue'                        // ref = 创建"响应式变量"的函数
@@ -1365,6 +1378,7 @@ frontend/
 | `start.spring.io` 下载失败 | IPv6 路由被重置 | curl 加 `-4` |
 | `brew install` 卡住 | 卡在自动更新 git fetch | `HOMEBREW_NO_AUTO_UPDATE=1 brew install ...` |
 | `mvnw: command not found` | 不在 `backend/` 目录 | `cd backend` |
+| `Failed to resolve import "@/api/client"` | 文件还不存在：`src/api/client.js` 没建；或者 `@` 别名丢了 | 先按 §6.5 建 `src/config.js` + `src/api/client.js`；若文件已存在，检查 `vite.config.js` 里的 `resolve.alias` 有没有 `'@'` |
 | `unzip: cannot find or open ~/Downloads/xxx.zip` | 文件没下载成功，或文件名跟命令里写的对不上 | `ls -lt ~/Downloads/*.zip` 看真实文件名；一个都没有就改用 §2.1 方式 A 的 curl |
 | "我在 IDEA 里点一点就建好了，为什么还要 curl？" | 两者做的是同一件事，都是调 start.spring.io | 用 IDEA 向导就行（§2.1 方式 A）；curl 只是无 GUI / 要可复现时的写法 |
 | "能不能先下好依赖再建工程？" | 顺序反了：依赖清单写在 pom 里，没有 pom 就不知道下什么 | 先建工程 → 第一次 `./mvnw` 自动下依赖到 `~/.m2/repository`（约 150 MB） |
