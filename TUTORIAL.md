@@ -430,6 +430,8 @@ public Map<String, String> hello() {
 
 ## 4. 往原始工程里加代码（3 个文件）
 
+> **创建顺序**：`ApiResponse` → `PingController` → `PingControllerTest`。按这个顺序建，中间不会报"找不到符号"。
+
 > 下面代码里的注释是为了讲解。你自己敲的时候，留关键几行注释就行，不用抄全。
 
 > 如果你现在只想"先看到服务器回一句话"，先按 **§3.6** 走一遍（新建一个 HelloController 就够），
@@ -501,6 +503,8 @@ public ApiResponse<List<Song>> list() {
 
 ### 4.2 `src/main/java/io/tonika/web/PingController.java`
 
+> **前置**：需先创建好 `ApiResponse.java`（§4.1），否则编译报 `找不到符号: 类 ApiResponse`。
+
 ```java
 package io.tonika.web;
 
@@ -548,6 +552,8 @@ Controller = **URL 入口层**。只做三件事：接参数、调服务、包�
 - 参数校验用 `@Valid`；返回值永远包 `ApiResponse`。
 
 ### 4.3 `src/test/java/io/tonika/web/PingControllerTest.java`
+
+> **前置**：需先创建好 `PingController.java`（§4.2），否则测试类找不到 `PingController.class`。
 
 ```java
 package io.tonika.web;
@@ -664,6 +670,9 @@ pnpm dev
 
 原始工程的首页是 `src/App.vue` 里的那一段文字。改成"顶栏 + 路由出口 + 页面"三步。
 
+> **依赖关系**：下面几节有先后（`config.js`、`api/client.js` 是 `HomeView.vue` 的依赖），
+> 每节开头都标了 `前置`，看到"需先创建好 xxx"就先去那节建文件，回来再继续。
+
 ### 6.1 改 `src/App.vue`
 
 把根组件改成壳子，真正的页面交给路由：
@@ -731,18 +740,8 @@ body {
 
 ### 6.2 新建 `src/views/HomeView.vue`
 
-> ⚠️ **先建它依赖的两个文件，否则 Vite 会立刻报错。**
-> `HomeView.vue` 里 `import { api } from '@/api/client'` 引用的文件此刻还不存在，
-> 按顺序往下写会看到：
->
-> ```text
-> [plugin:vite:import-analysis] Failed to resolve import "@/api/client"
-> from "src/views/HomeView.vue". Does the file exist?
-> ```
->
-> **解决**：先跳到 **§6.5** 把 `src/config.js` 和 `src/api/client.js` 建好，再回来复制这段代码。
-> 这不是你写错了，是教程的先后顺序问题。
-
+> **前置**：需先创建好 `src/config.js`、`src/api/client.js`（内容见 §6.5）。
+> 否则 Vite 报 `Failed to resolve import "@/api/client" ... Does the file exist?`
 
 ```vue
 <script setup>
@@ -854,6 +853,8 @@ function onFileChange(event) {
 
 ### 6.3 改 `src/router/index.js`
 
+> **前置**：需先创建好 `src/views/HomeView.vue`（§6.2），否则 `import HomeView from ...` 报找不到文件。
+
 原来是 `routes: []`，加上首页：
 
 ```js
@@ -919,6 +920,8 @@ export default router
 `<title>` 决定浏览器标签页显示什么；`lang="zh-CN"` 影响断行规则和字体回退（中文标点、引号）。
 
 ### 6.5 新建 `src/config.js` 和 `src/api/client.js`
+
+> **前置**：`@` 别名要存在（create-vue 默认已在 `vite.config.js` 里配好）；没有的话 `@/config` 解析不到。
 
 `src/config.js`：
 
