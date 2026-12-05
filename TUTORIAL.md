@@ -938,7 +938,6 @@ export const config = {
 >
 > ```js
 > import { config } from '@/config'   // 先导入，否则报 config is not defined
->
 > console.log(config)                 // 浏览器 Console 里能看到整个对象
 > ```
 >
@@ -949,32 +948,140 @@ export const config = {
 ```js
 import { config } from '@/config'
 
-// 所有接口都走这里；加接口 = 在下面 api 对象里加一个方法
+// path：接口路径，如 '/ping'（必填）
+// init：这次请求的额外配置，如 method、body、headers（可选）
 async function request(path, init) {
-  const res = await fetch(`${config.apiBase}${path}`, {     // 拼成 /api/xxx
-    ...init,                                                // 展开：合并调用方传的配置
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-    // ?. 可选链：init 为空就不再往下取；?? 空值合并：取不到就用 {}
+  const res = await fetch(`${config.apiBase}${path}`, {
+    // 1) 拼完整 URL：'/api' + '/ping' = '/api/ping'
+    ...init, // 2) 把调用方传来的配置（method / body / headers…）铺开进来
+    headers: {
+      'Content-Type': 'application/json', // 3) 默认声明：请求体是 JSON
+      ...(init?.headers ?? {}),           // 4) 调用方也传了 headers 的话，合并进来
+    },
   })
-  if (!res.ok) {                                            // HTTP 状态码不在 2xx
+
+  if (!res.ok) {                          // 5) res.ok = 状态码是否在 200-299
     throw new Error(`请求失败：HTTP ${res.status}`)
   }
 
-  const body = await res.json()                             // 响应体 → 对象
-  if (body.code !== 0) {                                    // 业务错误：约定 code=0 才成功
+  const body = await res.json()           // 6) 读响应体并解析成对象
+  if (body.code !== 0) {                  // 7) 业务判断：后端约定 code=0 才成功
     throw new Error(body.message || '业务错误')
   }
-  return body.data                                          // 只把 data 交给页面
+  return body.data                        // 8) 只把 data 交给页面
 }
 
 export const api = {
-  ping: () => request('/ping'),                             // 一个方法 = 一个接口
+  ping: () => request('/ping'),           // 一个方法 = 一个接口
 }
 ```
 
-> **动手试试**：在浏览器 Console 里直接跑
+下面逐块讲。这一段是整个前端最容易懵的地方，值得多花十分钟。
+
+#### `fetch` 是什么
+
+浏览器**自带**的发 HTTP 请求的函数，不用装任何库。最短用法：
+
+```js
+const res = await fetch('/api/ping')
+```
+
+- `fetch(...)` 返回一个 **Promise**，所以要 `await`（或 `.then`）。
+- `await` 拿到的是 **Response 对象**，它**不是**数据本身——只代表"服务器回了响应头"。
+- 想要数据，还得再读一次 body：`const data = await res.json()`。
+
+**打个比方**：`fetch` 是"下单并等到商家回话"，`res` 是"商家说：成功了"；`res.json()` 才是"把餐盒打开，拿出里面的东西"。
+
+#### `init` 是什么
+
+它是 `fetch(url, init)` 的第二个参数：**这次请求的配置对象**，可选。不传就用默认的 GET。
+
+```js
+// ① 不传 init：GET
+await fetch('/api/ping')
+
+// ② 传 init：POST，带 JSON body
+await fetch('/api/songs', {
+  method: 'POST',
+  body: JSON.stringify({ title: '晴天' }),
+  headers: { 'Content-Type': 'application/json' },
+})
+```
+
+我们在 `request(path, init)` 里把它做成形参，就是为了**让调用方按需覆盖**：
+
+| 调用方式 | 传进来的 `init` |
+|---|---|
+| `request('/ping')` | `undefined`（走默认 GET） |
+| `request('/songs', { method: 'POST', body: ... })` | 那个对象 |
+
+#### `...init` 在干什么
+
+`...` 是**展开运算符**：把一个对象的字段铺平，塞进另一个对象。
+
+```js
+const init = { method: 'POST', body: '{"a":1}' }
+
+{ ...init, headers: { 'Content-Type': 'application/json' } }
+// 等价于
+{ method: 'POST', body: '{"a":1}', headers: { 'Content-Type': 'application/json' } }
+```
+
+**顺序决定谁覆盖谁**：后写的覆盖先写的。所以 `...init` 在前、`headers` 在后——默认头一定存在，调用方的其它头再合并进来。
+
+> `init` 是 `undefined` 时，`...undefined` 是合法的，什么都展开不出来，所以 `request('/ping')` 不会报错。
+
+#### `headers` 在干什么
+
+请求头是"随请求一起发出去的说明"，服务器靠它判断这次请求怎么处理。这里出现两类：
+
+| 头部 | 作用 |
+|---|---|
+| `Content-Type: application/json` | 告诉服务器"我发的 body 是 JSON"（不是表单、不是纯文本） |
+| 自定义头（以后的 `Authorization`、`X-Token`） | 携带登录凭证之类 |
+
+```js
+...(init?.headers ?? {})
+```
+
+- `init?.headers`：`init` 存在才去取 `.headers`；不存在就得到 `undefined`。这就是**可选链**，避免 `Cannot read properties of undefined`。
+- `?? {}`：左边是 `undefined`/`null` 时用空对象兜底，这就是**空值合并**。
+- 最后 `...` 展开，把调用方的头合并进默认头。
+
+#### 两道关卡有什么区别
+
+```js
+if (!res.ok) { ... }        // HTTP 层
+if (body.code !== 0) { ... } // 业务层
+```
+
+| 判断 | 关的是什么 | 典型情况 |
+|---|---|---|
+| `!res.ok` | 服务器有没有正常返回 | 404 路径写错、500 后端崩了、401 没登录 |
+| `body.code !== 0` | 返回了，但业务上算不算成功 | HTTP 200 + `{"code":1001,"message":"文件太大"}` |
+
+两个都得判，少一个页面就会拿到不该拿的数据。
+
+#### 完整走一遍
+
+```js
+api.ping()
+// ↓
+request('/ping')                                  // init = undefined
+// ↓
+fetch('/api/ping', {
+  headers: { 'Content-Type': 'application/json' },  // 没东西可展开，只剩默认头
+})
+// ↓ 后端返回：{"code":0,"message":"ok","data":{"status":"up","time":"...","version":"0.0.1"}}
+res.ok === true        // 过第 1 关
+body.code === 0        // 过第 2 关
+return body.data       // → { status: 'up', time: '...', version: '0.0.1' }
+```
+
+> **动手试试**：浏览器 Console 里跑
 > `fetch('/api/ping').then(r => r.json()).then(console.log)`
-> 你会看到后端返回的完整外壳 `{code, message, data}`——这就是 `client.js` 里解包的东西。
+> 你看到的是完整外壳 `{code, message, data}`；而页面里 `ping.value` 只有 `data`——
+> 差的这两层就是 `request()` 帮你剥掉的。
 
 **这两个文件各是什么角色**
 
