@@ -278,20 +278,106 @@ CREATE TABLE 表名 (
 | 关键字不区分大小写 | `create table` 和 `CREATE TABLE` 等价，习惯写大写 |
 | 注释写法 | `--` 后面**必须有一个空格**；或用 `/* ... */` |
 
-### 5.2 逐块拆解
+### 5.2 一个列定义由什么组成
 
-| 片段 | 含义 |
+先看语法：
+
+```sql
+列名 类型 [约束...]        -- 方括号表示可选
+```
+
+以 `id BIGINT NOT NULL AUTO_INCREMENT` 为例，它是 **4 个 token + 1 个逗号**：
+
+| 部分 | 类别 | 含义 |
+|---|---|---|
+| `id` | 列名 | 这一列叫什么；Java 里对应字段名 |
+| `BIGINT` | 数据类型 | 存 8 字节整数 |
+| `NOT NULL` | 约束 | 插入/更新时这一列不能是 `NULL` |
+| `AUTO_INCREMENT` | 列属性 | 插入时不用给值，数据库自动 +1 |
+| `,` | 分隔符 | 本列定义结束，下一列开始（**最后一列不能有**） |
+
+#### ① 列名 `id`
+
+- 命名规则：字母、数字、下划线；**不能数字开头**；不能是保留字（`order`、`group`、`key`）
+- 列名**不区分大小写**：`ID` 和 `id` 是同一列
+- 多单词用下划线：`original_name`，别写 `originalName`（虽然 MySQL 允许，但和 Java 的映射会乱）
+
+#### ② 类型 `BIGINT`
+
+- **8 字节**有符号整数，范围约 ±9.2×10¹⁸
+- 对比 `INT`：**4 字节**，约 ±21 亿——数据量大了不够用
+- 主键习惯用 `BIGINT`；`INT` 也能用，但以后迁移要改表
+
+#### ③ 约束 `NOT NULL`
+
+SQL 有**三值逻辑**：`TRUE` / `FALSE` / `NULL`。
+
+| 概念 | 含义 |
 |---|---|
-| `CREATE TABLE tracks (` | 建一张表，名字叫 `tracks`，括号里是列定义 |
-| `id BIGINT NOT NULL AUTO_INCREMENT` | 列名 `id`、类型 `BIGINT`、约束：非空 + 自增 |
-| `title VARCHAR(128) NOT NULL` | 列名 `title`、变长字符串最长 128 字符、非空 |
-| `VARCHAR(255)` | 255 是**字符数**不是字节数；中文也算 1 个字符 |
-| `size_bytes BIGINT` | 存字节数，一首 5MB 的歌 = 5242880，用 INT 也够，但 BIGINT 更保险 |
-| `content_type VARCHAR(64)` | 没有 `NOT NULL`，所以这一列**可以为空** |
-| `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | 插入时不传这个列，数据库自动填当前时间 |
-| `PRIMARY KEY (id)` | 表级约束：声明 `id` 是主键 |
-| `)` 后面的 `ENGINE / CHARSET / COLLATE` | 表的属性，不属于列定义 |
-| 末尾 `;` | 语句结束 |
+| `NULL` | "没有值 / 未知"，**不是**空字符串 `''`，也**不是** `0` |
+| `NOT NULL` | 插入时必须给这一列值，不能留空 |
+
+> 主键本身隐含 `NOT NULL`，这里重复写只是为了让人一眼看懂。
+
+#### ④ 属性 `AUTO_INCREMENT`
+
+- 插入时**不写 `id`**，MySQL 自动分配下一个值
+- 分配过的值**不会复用**：删掉一行，id 也不会回退，所以列表里会看到 id 不连续（正常现象）
+- 必须是**索引列**（主键或唯一键），否则建表报错
+- **一张表只能有一个** `AUTO_INCREMENT` 列
+- 并发插入也是安全的，不用你处理
+
+#### ⑤ 逗号 `,`
+
+- 分隔列定义
+- **最后一个列定义后面不能再有逗号**，否则报 `You have an error in your SQL syntax`
+
+#### 再看另外两种列定义
+
+**带默认值**：
+
+```sql
+created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+```
+
+| 部分 | 含义 |
+|---|---|
+| `created_at` | 列名 |
+| `TIMESTAMP` | 类型：日期 + 时间，带时区转换 |
+| `NOT NULL` | 不能为空 |
+| `DEFAULT CURRENT_TIMESTAMP` | 插入时不传这一列，就用**执行插入那一刻**的时间 |
+
+**什么都不加**：
+
+```sql
+content_type VARCHAR(64)
+```
+
+只有列名和类型，所以它：**可以为 `NULL`**、**没有默认值**。插入时不给它，存进去就是 `NULL`。
+
+#### 主键为什么可以单独一行
+
+```sql
+PRIMARY KEY (id)
+```
+
+这叫**表级约束**，和列定义平级。写成 `id BIGINT PRIMARY KEY` 也合法。
+但**复合主键**（两列一起当主键）只能写表级：
+
+```sql
+PRIMARY KEY (user_id, track_id)
+```
+
+#### 同一件事在三种地方的名字
+
+| SQL | Java | JSON |
+|---|---|---|
+| 表 table | 类 class | — |
+| 行 row | 对象 object | 对象 `{ }` |
+| 列 column | 字段 field | 属性 key |
+| `id` 列 | `Long id` | `"id": 1` |
+
+记住这张对照表，写 `Track.java` 时就不会懵。
 
 ### 5.3 类型怎么选
 
