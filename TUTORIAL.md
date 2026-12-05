@@ -855,6 +855,31 @@ function onFileChange(event) {
 - 页面里的接口调用一律走 `@/api/client`，**不要直接 `fetch`**。
 - 组件测试放 `src/__tests__/`；这里挂载不发请求（点按钮才请求），所以不用 mock fetch。
 
+### 6.2.1 为什么 `.vue` 文件里没有 `export default`，却能 `import HomeView from ...`
+
+这是一处很容易卡住的地方。
+
+`.vue` 文件不是普通 JS，它由 `@vitejs/plugin-vue` 编译：
+
+- `<script setup>` 里的代码会被整体包进组件的 `setup()`；
+- 编译器在**末尾自动补上** `export default { ... }`。
+
+所以你在 `HomeView.vue` 里只写了变量和函数，但编译后的模块**是有默认导出的**，因此：
+
+```js
+import HomeView from '@/views/HomeView.vue'   // ✅ 默认导入
+```
+
+**导出形式决定导入写法**：
+
+| 文件 | 你看得到的写法 | 实际导出 | 导入方式 |
+|---|---|---|---|
+| `HomeView.vue` | 没有 `export default`（编译器补） | default | `import HomeView from '...'` |
+| `config.js` | `export const config` | 具名 | `import { config } from '...'` |
+| `client.js` | `export const api` | 具名 | `import { api } from '...'` |
+
+写错会报：`The requested module ... does not provide an export named 'HomeView'`（或反过来 `default` 不存在）。
+
 ### 6.3 改 `src/router/index.js`
 
 > **前置**：需先创建好 `src/views/HomeView.vue`（§6.2），否则 `import HomeView from ...` 报找不到文件。
