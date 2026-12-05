@@ -842,6 +842,9 @@ function onFileChange(event) {
 > 打开浏览器 DevTools → Console 看。你会明白：`ref` 返回的不是原始值，而是一个**带 `.value` 的包装对象**；
 > 模板里写 `{{ connState }}` 时 Vue 自动取 `.value`，所以不用写 `.value`。
 
+> ⚠️ **这三个字段名是后端定的**：`ping.status`、`ping.time`、`ping.version` 必须和后端
+> `PingResult` record 的字段一致，否则页面上看到的是 `undefined`。契约表见 **§7.4**。
+
 **这个文件是什么角色**
 
 **页面级组件**。一个 URL 对应一个 `views/*.vue`，它负责这一页的布局和交互，可以调 `api` 发请求。
@@ -977,6 +980,9 @@ export const api = {
 ```
 
 下面逐块讲。这一段是整个前端最容易懵的地方，值得多花十分钟。
+
+> ⚠️ **`body.code` 和 `body.data` 不是前端随便定的**：它们是后端 `ApiResponse` 的字段名。
+> 后端加了字段、改了名字，这里必须同步。契约表见 **§7.4**。
 
 #### `fetch` 是什么
 
@@ -1182,6 +1188,29 @@ curl localhost:5173/api/ping    # 经代理，内容相同 → 打通了
 ```
 
 打开 <http://localhost:5173>，点"检查后端"，出现绿色文字即为成功。
+
+### 7.4 前后端契约一览（改一边必须改另一边）
+
+前端能跑通，靠的是一组**隐式约定**。任何一条对不上，症状都不一样，而且报错位置常常在"看起来没问题"的那一边。
+
+| 契约 | 前端在哪 | 后端在哪 | 对不上的症状 |
+|---|---|---|---|
+| URL 前缀 `/api` | `src/config.js` 的 `apiBase` | `PingController` 上的 `@RequestMapping("/api")` | 404 |
+| 端口 `8080` | `vite.config.js` 的 `proxy.target` | `application.properties` 的 `server.port` | 502 / `ECONNREFUSED` |
+| 响应外壳 `{ code, message, data }` | `api/client.js` 里的 `body.code`、`body.data` | `ApiResponse.java` | 前端抛"业务错误"，或拿到 `undefined` |
+| 成功码 `0` | `body.code !== 0` | `ApiResponse.ok()` 里写死的 `0` | 所有请求都被当成失败 |
+| `ping` 的返回字段 | `HomeView.vue` 的 `ping.status / time / version` | `PingResult` record 的三个字段 | 页面显示空白或 `undefined` |
+| 音频格式与时长上限 | `config.js` 的 `allowedAudioTypes` / `maxDurationSec` | P1 之后要加的后端校验 | 前端放行、后端 400 |
+
+**记住一句**：前端里写死的每个字符串（`/api`、`8080`、`code`、`data`、`status`），背后都对应一个后端文件。改之前先想清楚另一边是谁。
+
+**最快的自查**：直接看后端真实返回，别猜。
+
+```bash
+curl localhost:8080/api/ping
+```
+
+返回什么字段，前端就只能用那些字段。
 
 ---
 
@@ -1497,6 +1526,7 @@ frontend/
 | `brew install` 卡住 | 卡在自动更新 git fetch | `HOMEBREW_NO_AUTO_UPDATE=1 brew install ...` |
 | `mvnw: command not found` | 不在 `backend/` 目录 | `cd backend` |
 | `Failed to resolve import "@/api/client"` | 文件还不存在：`src/api/client.js` 没建；或者 `@` 别名丢了 | 先按 §6.5 建 `src/config.js` + `src/api/client.js`；若文件已存在，检查 `vite.config.js` 里的 `resolve.alias` 有没有 `'@'` |
+| 页面能请求成功，但显示 `undefined` | 前端字段名和后端返回的对不上 | 用 `curl` 看真实字段，对照 §7.4 的契约表 |
 | `unzip: cannot find or open ~/Downloads/xxx.zip` | 文件没下载成功，或文件名跟命令里写的对不上 | `ls -lt ~/Downloads/*.zip` 看真实文件名；一个都没有就改用 §2.1 方式 A 的 curl |
 | "我在 IDEA 里点一点就建好了，为什么还要 curl？" | 两者做的是同一件事，都是调 start.spring.io | 用 IDEA 向导就行（§2.1 方式 A）；curl 只是无 GUI / 要可复现时的写法 |
 | "能不能先下好依赖再建工程？" | 顺序反了：依赖清单写在 pom 里，没有 pom 就不知道下什么 | 先建工程 → 第一次 `./mvnw` 自动下依赖到 `~/.m2/repository`（约 150 MB） |
