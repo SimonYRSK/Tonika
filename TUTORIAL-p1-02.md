@@ -243,28 +243,132 @@ mybatis-plus.configuration.log-impl=org.apache.ibatis.logging.stdout.StdOutImpl
 
 ```sql
 -- Flyway 的命名规则：V<版本号>__<描述>.sql（两个下划线！）
--- 启动时按版本号从小到大执行，执行过的记录在 flyway_schema_history 表里
-CREATE TABLE tracks (
-    id            BIGINT       NOT NULL AUTO_INCREMENT,  -- 主键，自增
-    title         VARCHAR(128) NOT NULL,                 -- 页面显示的标题
-    original_name VARCHAR(255) NOT NULL,                 -- 用户上传时的原始文件名（含中文也行）
-    stored_name   VARCHAR(255) NOT NULL,                 -- 服务器上实际存的文件名（UUID）
-    size_bytes    BIGINT       NOT NULL,                 -- 文件大小（字节）
-    content_type  VARCHAR(64),                           -- audio/mpeg 之类
-    created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 上传时间
-    PRIMARY KEY (id)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_unicode_ci;
+-- 启动时按版本号从小到大执行，执行过的记录写进 flyway_schema_history 表
+CREATE TABLE tracks (                                    -- 建表：表名叫 tracks
+    id            BIGINT       NOT NULL AUTO_INCREMENT,  -- 列1：主键，自增
+    title         VARCHAR(128) NOT NULL,                 -- 列2：标题，最长 128 个字符
+    original_name VARCHAR(255) NOT NULL,                 -- 列3：用户上传时的原始文件名
+    stored_name   VARCHAR(255) NOT NULL,                 -- 列4：服务器上的实际文件名（UUID）
+    size_bytes    BIGINT       NOT NULL,                 -- 列5：文件大小，单位字节
+    content_type  VARCHAR(64),                           -- 列6：audio/mpeg 之类，可以为空
+    created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 列7：上传时间，默认当前时间
+    PRIMARY KEY (id)                                     -- 表级约束：把 id 设为主键
+) ENGINE = InnoDB                                        -- 存储引擎
+  DEFAULT CHARSET = utf8mb4                              -- 字符集
+  COLLATE = utf8mb4_unicode_ci;                          -- 排序/比较规则
 ```
 
-三个设计点：
+### 5.1 一条建表语句的基本形状
+
+```sql
+CREATE TABLE 表名 (
+    列名 类型 [约束],
+    列名 类型 [约束],
+    ...
+    [表级约束]
+);
+```
+
+四条硬规则（不遵守直接语法错误）：
+
+| 规则 | 说明 |
+|---|---|
+| 以分号结尾 | `;` 是一条语句的结束 |
+| 逗号分隔列定义 | 列与列之间 `,`，但**最后一个列定义后面不能有逗号** |
+| 关键字不区分大小写 | `create table` 和 `CREATE TABLE` 等价，习惯写大写 |
+| 注释写法 | `--` 后面**必须有一个空格**；或用 `/* ... */` |
+
+### 5.2 逐块拆解
+
+| 片段 | 含义 |
+|---|---|
+| `CREATE TABLE tracks (` | 建一张表，名字叫 `tracks`，括号里是列定义 |
+| `id BIGINT NOT NULL AUTO_INCREMENT` | 列名 `id`、类型 `BIGINT`、约束：非空 + 自增 |
+| `title VARCHAR(128) NOT NULL` | 列名 `title`、变长字符串最长 128 字符、非空 |
+| `VARCHAR(255)` | 255 是**字符数**不是字节数；中文也算 1 个字符 |
+| `size_bytes BIGINT` | 存字节数，一首 5MB 的歌 = 5242880，用 INT 也够，但 BIGINT 更保险 |
+| `content_type VARCHAR(64)` | 没有 `NOT NULL`，所以这一列**可以为空** |
+| `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | 插入时不传这个列，数据库自动填当前时间 |
+| `PRIMARY KEY (id)` | 表级约束：声明 `id` 是主键 |
+| `)` 后面的 `ENGINE / CHARSET / COLLATE` | 表的属性，不属于列定义 |
+| 末尾 `;` | 语句结束 |
+
+### 5.3 类型怎么选
+
+| 类型 | 含义 | 范围 / 注意 |
+|---|---|---|
+| `BIGINT` | 8 字节整数 | 约 ±9.2×10¹⁸，当主键永远够 |
+| `INT` | 4 字节整数 | 约 ±21 亿；自增主键长期可能不够用 |
+| `VARCHAR(n)` | 变长字符串，最多 n 个字符 | `n` 是字符数；utf8mb4 下一个字符最多占 4 字节 |
+| `TIMESTAMP` | 日期 + 时间，**带时区转换** | 范围 1970–2038；读写时按会话时区换算 |
+| `DATETIME` | 日期 + 时间，**不带时区** | 范围 1000–9999；存什么读什么 |
+
+> 本表用 `TIMESTAMP` 是图方便（能写 `DEFAULT CURRENT_TIMESTAMP`）。
+> 如果你在意 2038 年上限，换成 `DATETIME DEFAULT CURRENT_TIMESTAMP` 也行（MySQL 5.6+ 支持）。
+
+### 5.4 约束
+
+| 约束 | 含义 | 本表用在哪 |
+|---|---|---|
+| `NOT NULL` | 这一列不能为 `NULL` | 除 `content_type` 外都加了 |
+| `DEFAULT 值` | 插入时不给这一列，就用这个默认值 | `created_at` 默认当前时间 |
+| `AUTO_INCREMENT` | 自增，插入时不用给值（必须配合主键/唯一索引） | `id` |
+| `PRIMARY KEY (id)` | 主键 = **唯一 + 非空 + 自动建索引** | 表末尾单独一行 |
+
+> 主键写在列后面（`id BIGINT PRIMARY KEY`）和写在表末尾（`PRIMARY KEY (id)`）都合法，
+> 后者在**复合主键**（多列一起当主键）时必须用。
+
+### 5.5 表选项
+
+| 选项 | 含义 |
+|---|---|
+| `ENGINE = InnoDB` | 存储引擎。支持事务、行级锁、外键；MySQL 8 的默认值 |
+| `DEFAULT CHARSET = utf8mb4` | 字符集。**utf8mb4 才是完整的 UTF-8**（能存 emoji），老 `utf8` 只有 3 字节 |
+| `COLLATE = utf8mb4_unicode_ci` | 排序/比较规则。`ci` = case insensitive，比较时不区分大小写 |
+
+### 5.6 和 Java 实体怎么对应
+
+| SQL 列 | Java 字段 | 类型对应 |
+|---|---|---|
+| `id BIGINT` | `Long id` | BIGINT → Long |
+| `title VARCHAR(128)` | `String title` | VARCHAR → String |
+| `original_name VARCHAR(255)` | `originalName` | 下划线 ↔ 驼峰**自动映射** |
+| `stored_name` | `storedName` | 同上 |
+| `size_bytes BIGINT` | `Long sizeBytes` | 同上 |
+| `content_type` | `contentType` | 同上 |
+| `created_at TIMESTAMP` | `LocalDateTime createdAt` | TIMESTAMP → LocalDateTime |
+
+> 这张表就是 §6.1 里 `Track.java` 的字段来源。**SQL 改了，Java 必须跟着改**。
+
+### 5.7 三个设计决定
 
 | 设计 | 为什么 |
 |---|---|
 | `original_name` 和 `stored_name` 分开 | 原始名给用户看；存储名用 UUID，避免重名、中文、路径穿越 |
 | `utf8mb4` | 中文、emoji 都能存；`utf8` 不够 |
-| 文件 `V1__init_tracks.sql` | 版本号 + 双下划线 + 描述，缺一不可 |
+| 文件名 `V1__init_tracks.sql` | 版本号 + 双下划线 + 描述，缺一不可 |
+
+### 5.8 几个常用 SQL（学习阶段够用）
+
+```sql
+-- 看表结构（字段、类型、是否可空、默认值）
+DESC tracks;
+
+-- 看这张表实际是怎么建的（含引擎、字符集）
+SHOW CREATE TABLE tracks;
+
+-- 查最新 10 条
+SELECT * FROM tracks ORDER BY id DESC LIMIT 10;
+
+-- 手动插一条（id 自增，不用给）
+INSERT INTO tracks (title, original_name, stored_name, size_bytes, content_type)
+VALUES ('测试', 'a.mp3', 'uuid.mp3', 5242880, 'audio/mpeg');
+
+-- 看插进去没有
+SELECT id, title, size_bytes FROM tracks;
+```
+
+> `DESC` 是 `DESCRIBE` 的简写；`LIMIT 10` 只取前 10 行。
 
 **验证**（重启后端后）：
 
