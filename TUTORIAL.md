@@ -745,6 +745,11 @@ body {
 
 ```vue
 <script setup>
+// 【编译期语法】<script setup> 不是运行时 API，是编译器宏。它的内容会变成组件的 setup() 函数体：
+//   1) 顶层变量/函数自动对 <template> 可用，不用 return
+//   2) 编译产物大致是：export default { __name: 'HomeView', setup() { ... } }
+//   3) <template> 编译成渲染函数，用闭包直接读这里的变量，并自动补 .value
+//   4) import 语句留在模块顶层，不会进 setup
 import { ref } from 'vue'                        // ref = 创建"响应式变量"的函数
 import { api } from '@/api/client'               // @ 是 src 的别名
 
