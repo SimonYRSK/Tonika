@@ -123,7 +123,7 @@ grep -A1 'spring-boot-starter-parent' pom.xml   # 能看到版本号
 ```bash
 cd ~/myrepo/Tonika
 pnpm --config.registry=https://registry.npmmirror.com dlx create-vue@latest frontend \
-  --bare --ts --router --pinia --vitest --eslint --prettier
+  --bare --router --pinia --vitest --eslint --prettier
 ```
 
 最后一个参数 `frontend` 就是**新建目录的名字**，所以这里不需要再 `mv`。
@@ -135,7 +135,7 @@ pnpm --config.registry=https://registry.npmmirror.com dlx create-vue@latest fron
 
 ```bash
 cd ~/myrepo/Tonika/frontend
-ls                          # index.html  package.json  src  vite.config.ts  ...
+ls                          # index.html  package.json  src  vite.config.js  ...
 pnpm --config.registry=https://registry.npmmirror.com install
 ls node_modules >/dev/null && echo "依赖已安装"
 ```
@@ -453,7 +453,7 @@ mkdir -p src/test/java/io/tonika/web
 
 | 文件 | 角色 | 谁调用它 | 以后怎么用 |
 |---|---|---|---|
-| `web/ApiResponse.java` | **统一响应外壳**：定义所有接口返回的 JSON 长什么样 | 每个 Controller 的返回值都包它 | 加错误码/分页字段只改这里；前端 `client.ts` 有它的镜像 |
+| `web/ApiResponse.java` | **统一响应外壳**：定义所有接口返回的 JSON 长什么样 | 每个 Controller 的返回值都包它 | 加错误码/分页字段只改这里；前端 `client.js` 有它的镜像 |
 | `web/PingController.java` | **控制器**：URL 入口，接请求 → 调服务 → 包响应 | 浏览器（经代理）→ Spring → 这个类 | 加新接口时新建 `XxxController`，别往这个类里堆 |
 | `PingControllerTest.java` | **契约测试**：只验证 URL 和 JSON 结构，不起整机、不连库 | `./mvnw test` 自动跑 | 每加一个接口就配一个测试类 |
 
@@ -464,7 +464,7 @@ package io.tonika.web;
 
 /**
  * 全站统一响应体。code == 0 表示成功。
- * 前端 api/client.ts 按这个约定判断成功与否，改这里必须同步改前端。
+ * 前端 api/client.js 按这个约定判断成功与否，改这里必须同步改前端。
  */
 public record ApiResponse<T>(int code, String message, T data) {
 
@@ -504,7 +504,7 @@ public ApiResponse<List<Song>> list() {
 // 失败：抛异常，由全局异常处理器统一转成 ApiResponse.fail(...)（P3 加）
 ```
 
-**改它之前先看前端**：`frontend/src/api/client.ts` 里的 `interface ApiResponse<T>` 是它的镜像，
+**改它之前先看前端**：`frontend/src/api/client.js` 里按 `body.code` 和 `body.data` 解包，
 字段一动两边都得改，否则前端解析会静默失败。
 
 ### 4.2 `src/main/java/io/tonika/web/PingController.java`
@@ -653,10 +653,12 @@ curl localhost:8080/api/ping
 ```bash
 cd ~/myrepo/Tonika
 pnpm --config.registry=https://registry.npmmirror.com dlx create-vue@latest frontend \
-  --bare --ts --router --pinia --vitest --eslint --prettier
+  --bare --router --pinia --vitest --eslint --prettier
 ```
 
-最后一个参数 `frontend` 就是新建目录名；各 flag 含义：`--bare` 不要示例代码，`--ts` TypeScript，`--router` 路由，`--pinia` 状态管理，`--vitest` 单元测试。
+最后一个参数 `frontend` 就是新建目录名；各 flag 含义：`--bare` 不要示例代码，`--router` 路由，`--pinia` 状态管理，`--vitest` 单元测试。
+
+> **不加 `--ts`**，所以生成的是纯 JS 项目：没有 `tsconfig*.json`、没有 `env.d.ts`，`.vue` 里写 `<script setup>` 而不是 `<script setup lang="ts">`。
 
 > 为什么用 pnpm 而不是 `npm create`：`npm` 的缓存目录（`~/.npm`）万一有 root 拥有的文件会报 `EACCES`，
 > 修它要 sudo；pnpm 有独立 store，能绕开。
@@ -666,16 +668,19 @@ pnpm --config.registry=https://registry.npmmirror.com dlx create-vue@latest fron
 ```text
 frontend/
 ├── index.html            # 唯一 HTML 入口
-├── vite.config.ts        # 构建 + 开发服务器配置
+├── vite.config.js        # 构建 + 开发服务器配置
+├── vitest.config.js      # 单元测试配置
 ├── package.json          # 脚本和依赖
-├── tsconfig*.json        # TypeScript 配置
+├── eslint.config.js      # 代码规范
 ├── src/
-│   ├── main.ts           # 创建 app、挂 pinia 和 router
+│   ├── main.js           # 创建 app、挂 pinia 和 router
 │   ├── App.vue           # 根组件（默认只有 "You did it!"）
-│   ├── router/index.ts   # 路由表（默认 routes: []）
-│   └── __tests__/App.spec.ts
+│   ├── router/index.js   # 路由表（默认 routes: []）
+│   └── __tests__/App.spec.js
 └── public/favicon.ico
 ```
+
+> JS 项目**没有** `tsconfig*.json`、`env.d.ts`，也没有 `vue-tsc` 类型检查步骤。
 
 ### 5.3 启动原始工程
 
@@ -698,7 +703,7 @@ pnpm dev
 把根组件改成壳子，真正的页面交给路由：
 
 ```vue
-<script setup lang="ts">
+<script setup>
 import { RouterView } from 'vue-router'
 </script>
 
@@ -748,7 +753,7 @@ body {
 
 | 片段 | 含义 |
 |---|---|
-| `<script setup lang="ts">` | 组合式 API 的简写：块里的顶层变量/导入自动对模板可用，不用 `return`；`lang="ts"` 表示 TypeScript（去掉就是 JS） |
+| `<script setup>` | 组合式 API 的简写：块里的顶层变量/导入自动对模板可用，不用 `return` |
 | `import { RouterView } from 'vue-router'` | 引入路由出口组件 |
 | `<RouterView />` | 占位符：当前 URL 匹配到哪个页面组件，就渲染在这里 |
 | `<style>`（没有 `scoped`） | **全局**样式；加了 `scoped` 就只作用于本组件 |
@@ -767,15 +772,13 @@ body {
 ### 6.2 新建 `src/views/HomeView.vue`
 
 ```vue
-<script setup lang="ts">
+<script setup>
 import { ref } from 'vue'
 
-import { api, type PingResult } from '@/api/client'
+import { api } from '@/api/client'
 
-type ConnState = 'idle' | 'loading' | 'ok' | 'error'
-
-const connState = ref<ConnState>('idle')
-const ping = ref<PingResult | null>(null)
+const connState = ref('idle')
+const ping = ref(null)
 const errorMessage = ref('')
 
 const fileName = ref('')
@@ -795,9 +798,8 @@ async function checkBackend() {
   }
 }
 
-function onFileChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+function onFileChange(event) {
+  const file = event.target.files?.[0]
   if (!file) {
     fileName.value = ''
     fileSizeMb.value = 0
@@ -877,11 +879,10 @@ function onFileChange(event: Event) {
 | 片段 | 含义 |
 |---|---|
 | `import { ref } from 'vue'` | 引入"响应式变量"的创建函数 |
-| `import { api, type PingResult }` | `api` 是请求方法集合；`type` 前缀表示只导入类型，**编译后消失** |
-| `type ConnState = 'idle' \| ...` | **联合类型**：这个变量只能是这四个字符串之一 |
-| `const connState = ref<ConnState>('idle')` | 创建响应式变量；`<ConnState>` 是类型标注，运行时不存在 |
-| `ref<PingResult \| null>(null)` | 允许为 `null`——请求还没成功时就是 null |
-| `.value` | 在 JS/TS 里读写 ref 必须走 `.value`；**模板里自动解包，不用写** |
+| `import { api } from '@/api/client'` | 引入请求方法集合；`api` 是个对象，每个方法对应一个接口 |
+| `const connState = ref('idle')` | 创建响应式变量，初值 `'idle'` |
+| `const ping = ref(null)` | 另一个响应式变量，先放 `null`，请求成功后再赋对象 |
+| `.value` | 在 JS 里读写 ref 必须走 `.value`；**模板里自动解包，不用写** |
 | `@click="checkBackend"` | 点击事件绑定，等价 `v-on:click` |
 | `:disabled="..."` | 属性绑定，等价 `v-bind:disabled`（`:` 是简写） |
 | `v-if` / `v-else-if` | 条件渲染：不满足的元素根本不进 DOM |
@@ -897,15 +898,15 @@ function onFileChange(event: Event) {
 
 **以后怎么用**
 
-- 加页面：新建 `views/SongsView.vue`，到 `router/index.ts` 注册一行即可。
+- 加页面：新建 `views/SongsView.vue`，到 `router/index.js` 注册一行即可。
 - 页面里的接口调用一律走 `@/api/client`，**不要直接 `fetch`**。
 - 组件测试放 `src/__tests__/`；这里挂载不发请求（点按钮才请求），所以不用 mock fetch。
 
-### 6.3 改 `src/router/index.ts`
+### 6.3 改 `src/router/index.js`
 
 原来是 `routes: []`，加上首页：
 
-```ts
+```js
 import { createRouter, createWebHistory } from 'vue-router'
 
 import HomeView from '@/views/HomeView.vue'
@@ -926,7 +927,7 @@ export default router
 | `routes: [{ path: '/', name: 'home', component: HomeView }]` | URL `/` 对应 HomeView 组件 |
 | `name: 'home'` | 路由名，以后可 `router.push({ name: 'home' })` |
 | `component: HomeView` | 也可以写成 `() => import('@/views/HomeView.vue')`，做懒加载 |
-| `export default router` | 导出给 `main.ts` 挂到 app 上 |
+| `export default router` | 导出给 `main.js` 挂到 app 上 |
 
 **这段改动的作用**
 
@@ -937,7 +938,7 @@ export default router
 
 加页面只动这一处：
 
-```ts
+```js
 { path: '/songs', name: 'songs', component: () => import('@/views/SongsView.vue') }
 ```
 
@@ -956,45 +957,34 @@ export default router
 `index.html` 是整个 SPA 唯一的 HTML 文件，改两处就够：
 `<title>` 决定浏览器标签页显示什么；`lang="zh-CN"` 影响断行规则和字体回退（中文标点、引号）。
 
-### 6.5 新建 `src/config.ts` 和 `src/api/client.ts`
+### 6.5 新建 `src/config.js` 和 `src/api/client.js`
 
-`src/config.ts`：
+`src/config.js`：
 
-```ts
+```js
 export const config = {
   apiBase: '/api',
   allowedAudioTypes: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],
   maxDurationSec: 480,
-} as const
+}
 ```
 
 逐行看：
 
 | 片段 | 含义 |
 |---|---|
-| `export const config = { ... }` | 导出一个常量对象，全局共用 |
-| `as const` | TypeScript 的"字面量常量"断言：字段变只读，类型是具体值而不是宽泛的 string |
+| `export const config = { ... }` | 导出一个常量对象，全局共用；`export` 是 ES Module 语法 |
 | `apiBase: '/api'` | 所有请求的统一前缀，配合 Vite 代理转发到 8080 |
 | `allowedAudioTypes` / `maxDurationSec` | 业务配置，等 P1/P2 用到时直接读 |
 
-`src/api/client.ts`：
+> JS 里没有 `as const`——对象就是普通对象，字段被改了不会被拦。
 
-```ts
+`src/api/client.js`：
+
+```js
 import { config } from '@/config'
 
-export interface ApiResponse<T> {
-  code: number
-  message: string
-  data: T
-}
-
-export interface PingResult {
-  status: string
-  time: string
-  version: string
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request(path, init) {
   const res = await fetch(`${config.apiBase}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -1002,7 +992,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     throw new Error(`请求失败：HTTP ${res.status}`)
   }
-  const body = (await res.json()) as ApiResponse<T>
+
+  const body = await res.json()
   if (body.code !== 0) {
     throw new Error(body.message || '业务错误')
   }
@@ -1010,7 +1001,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  ping: () => request<PingResult>('/ping'),
+  ping: () => request('/ping'),
 }
 ```
 
@@ -1018,31 +1009,34 @@ export const api = {
 
 | 片段 | 含义 |
 |---|---|
-| `export interface ApiResponse<T>` | 描述后端响应的**形状**，和 Java 的 `ApiResponse` 一一对应 |
-| `async function request<T>(path: string, init?: RequestInit)` | 泛型异步函数：`<T>` 决定返回类型；`init?` 表示可选参数 |
+| `import { config } from '@/config'` | `@` 是 `src` 的别名，在 `vite.config.js` 里配的 |
+| `async function request(path, init)` | 异步函数；`init` 是可选的 fetch 配置 |
 | `...init` | 展开运算符：把调用方传的配置合并进 fetch 参数 |
-| `...(init?.headers ?? {})` | `?.` 可选链（init 为空就不往下取）；`??` 空值合并（取不到用 `{}`） |
+| `...(init?.headers ?? {})` | `?.` 可选链（init 为空就停下）；`??` 空值合并（取不到用 `{}`） |
 | `if (!res.ok) throw` | HTTP 状态码不在 2xx 就抛错 |
 | `const body = await res.json()` | 把响应体解析成对象 |
 | `if (body.code !== 0) throw` | 业务错误：后端约定 `code === 0` 才是成功 |
 | `return body.data` | 只把真正的数据交给调用方，页面不用关心外壳 |
 | `export const api = { ping: () => ... }` | 一个方法对应一个接口，加接口就在这里加一行 |
 
+> **JS 没有 `interface`**，响应的形状靠约定：后端 `code=0` 表示成功、数据在 `data` 里。
+> 这个约定写在 `ApiResponse.java` 的注释里，两边要一起改。
+
 **这两个文件各是什么角色**
 
 | 文件 | 角色 | 以后怎么用 |
 |---|---|---|
-| `src/config.ts` | **配置中心**：API 前缀、允许的音频格式、时长上限 | 加新配置只写这里，不要在组件里散写字符串 |
-| `src/api/client.ts` | **唯一的请求入口**（前端版的"网关"） | 加接口 = 在这里加一个方法；组件只调 `api.xxx()` |
+| `src/config.js` | **配置中心**：API 前缀、允许的音频格式、时长上限 | 加新配置只写这里，不要在组件里散写字符串 |
+| `src/api/client.js` | **唯一的请求入口**（前端版的"网关"） | 加接口 = 在这里加一个方法；组件只调 `api.xxx()` |
 
-**它们怎么协作**：`client.ts` 从 `config.ts` 取 `apiBase`，拼成 `/api/ping` 交给 fetch；
-响应按 `ApiResponse<T>` 解包，`code !== 0` 就抛错。所以页面里只需要 `await api.ping()`，
+**它们怎么协作**：`client.js` 从 `config.js` 取 `apiBase`，拼成 `/api/ping` 交给 fetch；
+响应按 `{ code, message, data }` 的形状解包，`code !== 0` 就抛错。所以页面里只需要 `await api.ping()`，
 不用关心 URL 前缀和响应壳。
 
 **以后加一个接口的完整动作**（3 步）：
 
-1. `client.ts` 加类型：`export interface Song { id: number; title: string }`
-2. `client.ts` 的 `api` 对象里加一行：`listSongs: () => request<Song[]>('/songs')`
+1. 先约定返回形状（写在注释里）：`// [{ id, title }]`
+2. `client.js` 的 `api` 对象里加一行：`listSongs: () => request('/songs')`
 3. 页面里用：`const songs = await api.listSongs()`
 
 **为什么要封装**：以后加 token、加统一 401 跳登录，只改这一个文件。
@@ -1050,13 +1044,13 @@ export const api = {
 ### 6.6 删掉原始示例
 
 ```bash
-rm -f src/__tests__/App.spec.ts   # 它断言 "You did it!"，改了 App 必然失败
-rm -f src/stores/counter.ts       # --pinia 带的示例 store，暂时不用
+rm -f src/__tests__/App.spec.js   # 它断言 "You did it!"，改了 App 必然失败
+rm -f src/stores/counter.js       # --pinia 带的示例 store，暂时不用
 ```
 
-再补一个页面测试 `src/__tests__/HomeView.spec.ts`：
+再补一个页面测试 `src/__tests__/HomeView.spec.js`：
 
-```ts
+```js
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import HomeView from '@/views/HomeView.vue'
@@ -1074,9 +1068,9 @@ describe('HomeView', () => {
 
 ## 7. 前后端怎么打通
 
-### 7.1 改 `vite.config.ts`，加代理
+### 7.1 改 `vite.config.js`，加代理
 
-```ts
+```js
 export default defineConfig({
   plugins: [vue(), vueDevTools()],
   resolve: {
@@ -1312,19 +1306,18 @@ backend/
 ```text
 frontend/
 ├── index.html
-├── vite.config.ts
-├── vitest.config.ts
+├── vite.config.js
+├── vitest.config.js
 ├── package.json / pnpm-lock.yaml
-├── tsconfig.json / tsconfig.app.json / tsconfig.node.json / tsconfig.vitest.json
-├── eslint.config.ts / .prettierrc.json / .oxlintrc.json
+├── eslint.config.js / .prettierrc.json / .oxlintrc.json
 ├── .editorconfig / .gitattributes / .gitignore
 ├── public/favicon.ico
 └── src/
-    ├── main.ts
+    ├── main.js
     ├── App.vue                  # 只有 "You did it!"
-    ├── router/index.ts          # routes: []
-    ├── stores/counter.ts        # 示例 store
-    └── __tests__/App.spec.ts    # 断言 "You did it!"
+    ├── router/index.js          # routes: []
+    ├── stores/counter.js        # 示例 store
+    └── __tests__/App.spec.js    # 断言 "You did it!"
 ```
 
 **骨架（4 个新增、5 个修改、2 个删除）**
@@ -1332,20 +1325,20 @@ frontend/
 ```text
 frontend/
 ├── index.html                   ← 改：标题、lang
-├── vite.config.ts               ← 改：加端口 + /api 代理
-├── vitest.config.ts             ← 不动
+├── vite.config.js               ← 改：加端口 + /api 代理
+├── vitest.config.js             ← 不动
 ├── package.json                 ← 不动
 ├── …配置文件                     ← 不动
 └── src/
-    ├── main.ts                  ← 不动
+    ├── main.js                  ← 不动
     ├── App.vue                  ← 改：根组件变壳（顶栏 + RouterView）
-    ├── config.ts                ← 新增
-    ├── api/client.ts            ← 新增
+    ├── config.js                ← 新增
+    ├── api/client.js            ← 新增
     ├── views/HomeView.vue       ← 新增
-    ├── router/index.ts          ← 改：注册首页路由
-    ├── __tests__/HomeView.spec.ts ← 新增
-    ├── __tests__/App.spec.ts    ← 删除
-    └── stores/counter.ts        ← 删除
+    ├── router/index.js          ← 改：注册首页路由
+    ├── __tests__/HomeView.spec.js ← 新增
+    ├── __tests__/App.spec.js    ← 删除
+    └── stores/counter.js        ← 删除
 ```
 
 ### 10.5 前端：每个文件改了什么、为什么、怎么改
@@ -1354,27 +1347,27 @@ frontend/
 
 | 文件 | 动作 | 具体改动 | 为什么（目的） |
 |---|---|---|---|
-| `vite.config.ts` | **改** | 加 `server.port=5173` 和 `/api` → `localhost:8080` 代理 | 前端只写 `/api/...`；开发期由 Vite 转发，生产期换 Nginx 同样的转发，**前端代码一行不用改**；也就不用给后端开 CORS |
-| `src/api/client.ts` | **新增** | `request<T>()` + `api.ping()` | **单一请求入口**。以后加 JWT、加 401 跳登录、加 loading，只改这一个文件 |
-| `src/config.ts` | **新增** | API 前缀、允许格式、时长上限 | 消灭散落各处的魔法字符串；配置改动有唯一落点 |
+| `vite.config.js` | **改** | 加 `server.port=5173` 和 `/api` → `localhost:8080` 代理 | 前端只写 `/api/...`；开发期由 Vite 转发，生产期换 Nginx 同样的转发，**前端代码一行不用改**；也就不用给后端开 CORS |
+| `src/api/client.js` | **新增** | `request()` + `api.ping()` | **单一请求入口**。以后加 JWT、加 401 跳登录、加 loading，只改这一个文件 |
+| `src/config.js` | **新增** | API 前缀、允许格式、时长上限 | 消灭散落各处的魔法字符串；配置改动有唯一落点 |
 | `src/views/HomeView.vue` | **新增** | 两块卡片 | 页面级组件。路由指向它，而不是塞进 `App.vue` |
 | `src/App.vue` | **改** | 删掉 "You did it!"，改成顶栏 + `<RouterView>` + 全局样式 | 根组件只当**壳**；加第二个页面时不用再动它 |
-| `src/router/index.ts` | **改** | `routes: []` → 注册 `/` | 页面和 URL 解耦，以后加 `/songs`、`/lab` 只在这里加一行 |
+| `src/router/index.js` | **改** | `routes: []` → 注册 `/` | 页面和 URL 解耦，以后加 `/songs`、`/lab` 只在这里加一行 |
 | `index.html` | **改** | `<title>`、`lang="zh-CN"` | 标签页标题正确；语言影响断行与字体回退 |
-| `src/__tests__/HomeView.spec.ts` | **新增** | 断言两块区域存在 | 页面结构被改坏时立刻发现；且组件挂载不发请求，测试不用 mock 网络 |
-| `src/__tests__/App.spec.ts` | **删除** | — | 它断言的是 "You did it!"，改了 `App.vue` 必然失败。**留着就是一条永远红的测试** |
-| `src/stores/counter.ts` | **删除** | — | Pinia 的示例 store，和业务无关，留着会误导"是不是必须这么写" |
+| `src/__tests__/HomeView.spec.js` | **新增** | 断言两块区域存在 | 页面结构被改坏时立刻发现；且组件挂载不发请求，测试不用 mock 网络 |
+| `src/__tests__/App.spec.js` | **删除** | — | 它断言的是 "You did it!"，改了 `App.vue` 必然失败。**留着就是一条永远红的测试** |
+| `src/stores/counter.js` | **删除** | — | Pinia 的示例 store，和业务无关，留着会误导"是不是必须这么写" |
 | `README.md` | **重写** | 项目说明 | 换台机器/换人接手，五分钟内能跑起来 |
 
 **怎么改（逐步操作）**
 
-1. 改 `vite.config.ts`：在 `defineConfig({...})` 里加 `server` 段（内容见 §7.1）。
-2. 新建 `src/config.ts`、`src/api/client.ts`、`src/views/HomeView.vue`（内容见 §6.5、§6.2）。
-3. 改 `src/App.vue`、`src/router/index.ts`（内容见 §6.1、§6.3）。
+1. 改 `vite.config.js`：在 `defineConfig({...})` 里加 `server` 段（内容见 §7.1）。
+2. 新建 `src/config.js`、`src/api/client.js`、`src/views/HomeView.vue`（内容见 §6.5、§6.2）。
+3. 改 `src/App.vue`、`src/router/index.js`（内容见 §6.1、§6.3）。
 4. 删掉两个示例文件：
 
    ```bash
-   rm -f src/__tests__/App.spec.ts src/stores/counter.ts
+   rm -f src/__tests__/App.spec.js src/stores/counter.js
    ```
 
 5. 验证：`pnpm build` 通过、`pnpm exec vitest run` 绿、`pnpm dev` 打开页面点按钮变绿。
@@ -1385,7 +1378,7 @@ frontend/
 
 | 选择 | 常见替代方案 | 为什么没选 |
 |---|---|---|
-| `src/api/client.ts` 单一入口 | 每个页面直接 `fetch('/api/xxx')` | 一开始省事，等要加 token / 统一 401 / 统一错误提示时，得改十几个文件 |
+| `src/api/client.js` 单一入口 | 每个页面直接 `fetch('/api/xxx')` | 一开始省事，等要加 token / 统一 401 / 统一错误提示时，得改十几个文件 |
 | 后端统一响应壳 `{code,message,data}` | 每个接口返回裸对象，HTTP 状态码表意 | 裸对象要靠 `res.ok` + 字段判断两套逻辑；统一壳只判断 `code`，前端只写一处 |
 | Vite 代理 | 后端加 `@CrossOrigin` / 配 CORS | CORS 是给"所有来源"开口子，生产还得再配一遍；代理只在开发期存在，生产用 Nginx 反代，零代码改动 |
 
@@ -1399,7 +1392,7 @@ frontend/
 |---|---|
 | 1 | `web/TrackController.java`（新建） |
 | 2 | 复杂逻辑放 `service/`，别写在 Controller 里 |
-| 3 | `src/api/client.ts` 加一个方法 |
+| 3 | `src/api/client.js` 加一个方法 |
 | 4 | 页面里调 `api.analyze(...)` |
 
 **② 加一个前端页面**（比如 `/songs`）
@@ -1407,9 +1400,9 @@ frontend/
 | 步骤 | 文件 |
 |---|---|
 | 1 | `src/views/SongsView.vue`（新建） |
-| 2 | `src/router/index.ts` 注册 `{ path: '/songs', component: SongsView }` |
+| 2 | `src/router/index.js` 注册 `{ path: '/songs', component: SongsView }` |
 | 3 | 需要入口链接就在 `App.vue` 顶栏加 |
-| 4 | `src/__tests__/SongsView.spec.ts`（新建） |
+| 4 | `src/__tests__/SongsView.spec.js`（新建） |
 
 **③ 接数据库**（P3 才做）
 
@@ -1429,8 +1422,8 @@ frontend/
 - [ ] `src/main/java/io/tonika/web/` 下有 `ApiResponse.java`、`PingController.java`
 - [ ] `./mvnw test` 两份报告全绿（含 `PingControllerTest`）
 - [ ] `curl localhost:8080/api/ping` 返回 `"code":0`
-- [ ] `frontend/src/` 下有 `config.ts`、`api/client.ts`、`views/HomeView.vue`
-- [ ] `src/__tests__/App.spec.ts` 和 `src/stores/counter.ts` 已删除
+- [ ] `frontend/src/` 下有 `config.js`、`api/client.js`、`views/HomeView.vue`
+- [ ] `src/__tests__/App.spec.js` 和 `src/stores/counter.js` 已删除
 - [ ] `pnpm build` 通过、`pnpm exec vitest run` 绿
 - [ ] `curl localhost:5173/api/ping` 与直连 8080 返回一致
 - [ ] 浏览器打开 5173，点「检查后端」变绿
@@ -1462,5 +1455,5 @@ frontend/
 ## 12. 下一步
 
 骨架通了以后，按 [PLAN.md](PLAN.md) 的 P1 → P8 往下走。
-下一个文件是 `frontend/src/workers/chroma.worker.ts`（P2 的音频特征提取）。
-加接口时只改两处：后端新建 `web/XxxController.java`，前端 `api/client.ts` 加一个方法。
+下一个文件是 `frontend/src/workers/chroma.worker.js`（P2 的音频特征提取）。
+加接口时只改两处：后端新建 `web/XxxController.java`，前端 `api/client.js` 加一个方法。
