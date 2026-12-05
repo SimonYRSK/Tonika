@@ -517,6 +517,8 @@ public class PingController {
 }
 ```
 
+> 这几行的语法（泛型、静态方法、record）逐条解释见 **§12.1**。
+
 两个注解：`@RestController` = 返回值直接转 JSON；`@GetMapping("/ping")` = `GET /api/ping` 打到这里（`/api` 来自类上的 `@RequestMapping`）。
 
 **这个文件是什么角色**
@@ -817,6 +819,8 @@ function onFileChange(event: Event) {
 </style>
 ```
 
+> `ref`、泛型、`type` 这些写法逐条解释见 **§12.2**。
+
 **这个文件是什么角色**
 
 **页面级组件**。一个 URL 对应一个 `views/*.vue`，它负责这一页的布局和交互，可以调 `api` 发请求。
@@ -920,6 +924,8 @@ export const api = {
   ping: () => request<PingResult>('/ping'),
 }
 ```
+
+> 类型标注看不懂，或者想改用 JS：见 **§12.2 / §12.3**。
 
 **这两个文件各是什么角色**
 
@@ -1336,7 +1342,250 @@ frontend/
 
 ---
 
-## 12. 下一步
+## 12. 代码逐行解释（忘了语法回来看这里）
+
+> 这一节不是让你背，是"看到不懂的那一行时能查到"。
+> Java 看 12.1，Vue 看 12.2，想改用 JS 看 12.3。
+
+### 12.1 Java：从 `ApiResponse` 到 `ping()`
+
+先看这两行：
+
+```java
+public ApiResponse<PingResult> ping() {
+    return ApiResponse.ok(new PingResult("up", OffsetDateTime.now().toString(), "0.0.1"));
+}
+```
+
+逐块拆开：
+
+| 片段 | 含义 |
+|---|---|
+| `public` | 访问修饰符：包外也能调用 |
+| `ApiResponse<PingResult>` | **返回类型**。`ApiResponse<T>` 是泛型类，`<PingResult>` 表示"这次 `data` 字段里装的是 PingResult" |
+| `ping()` | 方法名，括号里是参数列表（这里是空的） |
+| `ApiResponse.ok(...)` | 调用 `ApiResponse` 类上的**静态方法** `ok`。静态 = 不用 `new`，直接 `类名.方法名` |
+| `new PingResult(...)` | 新建一个 `PingResult` 对象 |
+| `"up"`、`"0.0.1"` | 字符串字面量，分别对应 status 和 version 两个字段 |
+| `OffsetDateTime.now()` | 取当前时间（带时区偏移），返回一个对象 |
+| `.toString()` | 把时间对象转成字符串，如 `2026-12-04T17:33:10+08:00` |
+
+再看 `ok` 方法本体：
+
+```java
+public static <T> ApiResponse<T> ok(T data) {
+    return new ApiResponse<>(0, "ok", data);
+}
+```
+
+| 片段 | 含义 |
+|---|---|
+| `static` | 静态方法：属于类，不属于某个对象，所以能直接 `ApiResponse.ok(...)` |
+| `<T>` | **泛型方法声明**：这个方法自己引入一个类型参数 T，调用时由参数推导 |
+| `T data` | 参数类型是 T（传 `PingResult`，T 就是 `PingResult`） |
+| `ApiResponse<T>` | 返回值也带同一个 T，保证"进去什么、出来还是什么" |
+| `new ApiResponse<>(...)` | `<>` 叫**菱形推断**：编译器从上下文猜出 T，不用再写一遍 |
+
+**为什么调用方不用 `new ApiResponse`**：`ok` 是个"工厂方法"，把"构造对象 + 填 code/message"包起来。调用方只关心数据，这就是"统一响应壳"的落地方式。
+
+再看建壳的两个类：
+
+```java
+public record ApiResponse<T>(int code, String message, T data) {}
+
+public record PingResult(String status, String time, String version) {}
+```
+
+`record` 是 Java 16+ 的语法糖，等价于"一个不可变的数据类"。编译器自动生成三样东西：
+
+1. **全参构造器** → 所以能 `new PingResult("up", "...", "0.0.1")`
+2. **访问器** → `p.status()`（注意：不是 `getStatus()`）
+3. **`equals` / `hashCode` / `toString`**
+
+`ApiResponse` 上的 `<T>` 是**类级泛型**，所以它可以装任何东西：`ApiResponse<PingResult>`、`ApiResponse<List<Song>>`。
+
+注解不是语法，是"给框架看的标签"：
+
+| 注解 | 谁读它 | 效果 |
+|---|---|---|
+| `@SpringBootApplication` | Spring 启动时 | 开启组件扫描 + 自动配置（三合一） |
+| `@RestController` | Spring MVC | 这个类的方法返回值**直接写进响应体**，不走模板 |
+| `@RequestMapping("/api")` | Spring MVC | 类里所有方法的 URL 都加 `/api` 前缀 |
+| `@GetMapping("/ping")` | Spring MVC | 把 `GET /api/ping` 绑到这个方法 |
+
+**一句口诀**：类上加前缀，方法上加路径，拼起来才是完整 URL。
+
+### 12.2 Vue：从 `ref` 到模板
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { api, type PingResult } from '@/api/client'
+
+type ConnState = 'idle' | 'loading' | 'ok' | 'error'
+
+const connState = ref<ConnState>('idle')
+const ping = ref<PingResult | null>(null)
+const errorMessage = ref('')
+```
+
+| 片段 | 含义 |
+|---|---|
+| `<script setup>` | Vue 3 组合式 API 的简写：这个块里的**顶层变量和函数自动能在模板里用**，不用 `return` |
+| `lang="ts"` | 告诉工具链这个块里是 TypeScript（去掉就是 JS） |
+| `import { ref } from 'vue'` | 从 vue 包里取 `ref` 函数 |
+| `import { api, type PingResult }` | 取两个东西；`type` 前缀表示它只是类型，**编译后会被删掉** |
+| `type ConnState = 'idle' \| ...` | **联合类型**：这个变量只能是这四个字符串之一 |
+| `ref('idle')` | 创建一个**响应式**变量，初值 `'idle'` |
+| `ref<ConnState>('idle')` | 泛型标注：声明"这个 ref 只装 ConnState" |
+| `ref<PingResult \| null>(null)` | 同上，并且允许是 `null`（请求还没成功时就是 null） |
+| `const` | 变量绑定不变；变的是 `ref` 对象里的 `.value` |
+
+**`ref` 只有一条核心规则**：
+
+- 在 **JS/TS 代码里**读写要 `.value`：`connState.value = 'loading'`
+- 在 **模板里**不用 `.value`：`{{ connState }}`，Vue 会自动解包
+
+模板里几个写法：
+
+| 写法 | 含义 |
+|---|---|
+| `@click="checkBackend"` | 绑定点击事件，等价 `v-on:click` |
+| `:disabled="..."` | 绑定属性，等价 `v-bind:disabled`（`:` 是简写） |
+| `v-if` / `v-else-if` | 条件渲染：不满足的元素根本不进 DOM |
+| `{{ ping.status }}` | 插值，把值渲染成文本 |
+| `@change="onFileChange"` | 选择文件后触发 |
+
+函数部分：
+
+```ts
+async function checkBackend() {
+  connState.value = 'loading'
+  errorMessage.value = ''
+  try {
+    ping.value = await api.ping()
+    connState.value = 'ok'
+  } catch (e) {
+    errorMessage.value = e instanceof Error ? e.message : '未知错误'
+    connState.value = 'error'
+  }
+}
+```
+
+| 片段 | 含义 |
+|---|---|
+| `async function` | 异步函数：里面可以用 `await` |
+| `await api.ping()` | 等请求返回结果；`await` 只能出现在 `async` 函数里 |
+| `try { } catch (e) { }` | 出错时走 `catch`，`e` 是被抛出来的错误 |
+| `e instanceof Error` | 判断它是不是标准 Error 对象（有些网络错误不是） |
+
+### 12.3 想用 JS 而不是 TS
+
+**先给结论**：这个项目里 TS 的最大价值是 `api/client.ts` 的类型——它和 Java 的 `ApiResponse` 是镜像，字段改错编译期就报。但如果你现在只想"先跑通、少一层语法"，**用 JS 完全没问题**。
+
+**怎么切**：`.ts` 改 `.js`，`<script setup lang="ts">` 改成 `<script setup>`，删掉所有类型标注，逻辑一行不改。
+
+对照表：
+
+| TypeScript | JavaScript |
+|---|---|
+| `const connState = ref<ConnState>('idle')` | `const connState = ref('idle')` |
+| `type ConnState = 'idle' \| ...` | 删掉（或写成注释） |
+| `ref<PingResult \| null>(null)` | `ref(null)` |
+| `async function request<T>(path: string): Promise<T>` | `async function request(path)` |
+| `import { api, type PingResult }` | `import { api }` |
+| `event.target as HTMLInputElement` | `event.target` |
+
+JS 版的三个文件（逻辑和 TS 版完全一样）：
+
+`src/config.js`
+
+```js
+export const config = {
+  apiBase: '/api',
+  allowedAudioTypes: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],
+  maxDurationSec: 480,
+}
+```
+
+`src/api/client.js`
+
+```js
+import { config } from '@/config'
+
+async function request(path, init) {
+  const res = await fetch(`${config.apiBase}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  })
+  if (!res.ok) {
+    throw new Error(`请求失败：HTTP ${res.status}`)
+  }
+
+  const body = await res.json()
+  if (body.code !== 0) {
+    throw new Error(body.message || '业务错误')
+  }
+  return body.data
+}
+
+export const api = {
+  ping: () => request('/ping'),
+}
+```
+
+`src/views/HomeView.vue` 的 script 部分：
+
+```vue
+<script setup>
+import { ref } from 'vue'
+import { api } from '@/api/client'
+
+const connState = ref('idle')
+const ping = ref(null)
+const errorMessage = ref('')
+
+const fileName = ref('')
+const fileSizeMb = ref(0)
+
+async function checkBackend() {
+  connState.value = 'loading'
+  errorMessage.value = ''
+  try {
+    ping.value = await api.ping()
+    connState.value = 'ok'
+  } catch (e) {
+    errorMessage.value = e instanceof Error ? e.message : '未知错误'
+    connState.value = 'error'
+  }
+}
+
+function onFileChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) {
+    fileName.value = ''
+    fileSizeMb.value = 0
+    return
+  }
+  fileName.value = file.name
+  fileSizeMb.value = Number((file.size / 1024 / 1024).toFixed(2))
+}
+</script>
+```
+
+**代价说清楚**：
+
+| | TypeScript | JavaScript |
+|---|---|---|
+| 写起来 | 多一层类型标注 | 少一层，更快上手 |
+| 出错时机 | 编译期就报（`pnpm build`） | 运行时才发现 |
+| 别人接手 | 类型即文档 | 得读代码猜 |
+
+**建议**：先按 JS 写通，等你觉得"改接口时总漏字段"烦了，再把 `api/client.js` 换回 TS——不用一次到位。
+
+---
+
+## 13. 下一步
 
 骨架通了以后，按 [PLAN.md](PLAN.md) 的 P1 → P8 往下走。
 下一个文件是 `frontend/src/workers/chroma.worker.ts`（P2 的音频特征提取）。
