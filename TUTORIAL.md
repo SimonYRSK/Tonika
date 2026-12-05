@@ -830,7 +830,8 @@ function onFileChange(event) {
 </style>
 ```
 
-> **动手试试**（这是理解 `ref` 最快的方式）：
+> **动手试试**（这是理解 `ref` 最快的方式）：在 `HomeView.vue` 的 `<script setup>` 里临时加这三行——
+> `ref` 和 `connState` 在同一文件里已经有了，不用额外 import。
 >
 > ```js
 > console.log(ref('idle'))      // 打印出来是 { value: 'idle' } 之类的一个对象
@@ -933,8 +934,15 @@ export const config = {
 }
 ```
 
-> **动手试试**：在 `main.js` 里加一行 `console.log(config)`，浏览器 Console 里能看到整个对象。
-> 这招适用于任何"这个变量到底长啥样"的疑问。
+> **动手试试**：在 `main.js` 顶部加一行导入，再在下面打印：
+>
+> ```js
+> import { config } from '@/config'   // 先导入，否则报 config is not defined
+>
+> console.log(config)                 // 浏览器 Console 里能看到整个对象
+> ```
+>
+> 验证完把这两行删掉。这招适用于任何"这个变量到底长啥样"的疑问。
 
 `src/api/client.js`：
 
