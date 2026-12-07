@@ -125,7 +125,7 @@ curl localhost:5173/api/ping
 
 | # | 文件 | 动作 | 前置（必须先有） | 验证方式 |
 |---|---|---|---|---|
-| 1 | `backend/pom.xml` | 改：加 4 个依赖 | 无 | `./mvnw -q -DskipTests compile` |
+| 1 | `backend/pom.xml` | 改：加 5 个依赖 | 无 | `./mvnw -q -DskipTests compile` |
 | 2 | `backend/src/main/resources/application.properties` | 改：数据源 + 上传大小 | 1 | 启动不报错 |
 | 3 | `backend/src/main/resources/db/migration/V1__init_tracks.sql` | 新增 | 1（Flyway 依赖） | 启动后 `show tables` |
 | 4 | `backend/src/main/java/io/tonika/track/Track.java` | 新增：实体 | 3（字段要跟表对应） | 编译通过 |
@@ -149,7 +149,7 @@ curl localhost:5173/api/ping
 
 ---
 
-## 3. 后端加四个依赖
+## 3. 后端加五个依赖
 
 `backend/pom.xml` 的 `<dependencies>` 里加：
 
@@ -190,6 +190,16 @@ curl localhost:5173/api/ping
          不加这个启动时会报 Unsupported Database: MySQL -->
     <artifactId>flyway-mysql</artifactId>
 </dependency>
+
+<!-- ⑤ Spring Boot 4 的 Flyway 自动配置模块 -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <!-- 关键：Spring Boot 4 把各自动配置拆成了独立模块，
+         FlywayAutoConfiguration 不在 spring-boot-autoconfigure 里了。
+         只加 flyway-core 只会把 Flyway 的库放进来，
+         不会有人触发迁移 → 表永远不建。 -->
+    <artifactId>spring-boot-flyway</artifactId>
+</dependency>
 ```
 
 | 依赖 | 作用 | 不写会怎样 |
@@ -198,8 +208,9 @@ curl localhost:5173/api/ping
 | `mybatis-plus-spring-boot4-starter` | 提供 `BaseMapper` 等 CRUD 能力 | 没有 ORM |
 | `flyway-core` | 执行迁移脚本 | 表要手动建 |
 | `flyway-mysql` | MySQL 方言 | `Unsupported Database: MySQL` |
+| `spring-boot-flyway` | 触发 Flyway 自动配置 | 启动没有 Flyway 日志、表不建 |
 
-**版本说明**：`flyway-*` 不写版本，由 Spring Boot 4.2 的 BOM 统一管理（当前 12.11.0）；`mybatis-plus` 必须写版本，而且必须用 `spring-boot4-starter`。
+**版本说明**：`flyway-*` 和 `spring-boot-flyway` 都不写版本，由 Spring Boot 4.2 的 BOM 统一管理（Flyway 当前 12.11.0）；`mybatis-plus` 必须写版本，而且必须用 `spring-boot4-starter`。
 
 **验证**：
 
@@ -274,6 +285,10 @@ CREATE TABLE tracks (                                    -- 建表：表名叫 t
   DEFAULT CHARSET = utf8mb4                              -- 字符集
   COLLATE = utf8mb4_unicode_ci;                          -- 排序/比较规则
 ```
+
+> **一个真实踩过的坑**：`VARCHAR(64)` 中间不能有空格。写成 `VAR CHAR(64)`，
+> MySQL 会报 `ERROR 1064 ... near 'VAR CHAR(64)'`，Flyway 迁移直接失败、应用起不来。
+> 列名和类型之间可以有空格，**类型内部不能拆**。
 
 ### 5.1 一条建表语句的基本形状
 
@@ -882,7 +897,7 @@ cd ~/myrepo/Tonika/backend
 
 ```bash
 # ① 上传（换成你本地真实的 mp3 路径）
-curl -F "file=@/Users/simon/Music/test.mp3" -F "title=测试歌" localhost:8089/api/tracks
+curl -F "file=@/Users/simon/myrepo/Tonika/Akane.mp3" -F "title=测试歌" localhost:8089/api/tracks
 # 期望：{"code":0,"message":"ok","data":{"id":1,"title":"测试歌",...}}
 
 # ② 列表
@@ -898,6 +913,16 @@ curl -F "file=@/tmp/x.txt" localhost:8089/api/tracks
 ```
 
 控制台里应该能看到 MyBatis-Plus 打印的 `==>  Preparing: INSERT INTO tracks ...`。
+
+如果 `show tables` 是空的，先看启动日志里有没有 Flyway 输出：
+
+```text
+Flyway Community Edition ...
+Migrating schema `tonika` to version "1 - init tracks"
+Successfully applied 1 migration to schema `tonika`, now at version v1
+```
+
+一行都没有 → 检查 pom 是否漏了 `spring-boot-flyway`（见 §3 第 ⑤ 个依赖）。
 
 #### 这些 `[DEBUG]` 打印长什么样
 
@@ -1318,7 +1343,7 @@ import { RouterLink, RouterView } from 'vue-router'
 ```text
 Tonika/
 ├── backend/
-│   ├── pom.xml                                  ← §3 改（加 4 个依赖）
+│   ├── pom.xml                                  ← §3 改（加 5 个依赖）
 │   └── src/main/
 │       ├── java/io/tonika/
 │       │   ├── TonikaApplication.java           ← §6.6 改（加 @MapperScan）
@@ -1372,6 +1397,8 @@ Tonika/
 | 列表时间是 8 小时前后 | 时区参数缺失 | URL 加 `serverTimezone=Asia/Shanghai` |
 | 中文标题乱码 | 表或连接不是 utf8mb4 | 建表 `utf8mb4` + URL `characterEncoding=utf8` |
 | Flyway 报 checksum 不匹配 | 改了已执行过的 `V1` | 别改历史脚本，新建 `V2__xxx.sql` |
+| `Table 'tonika.tracks' doesn't exist` | 迁移没执行 | 检查 pom 有没有 `spring-boot-flyway`，看启动日志有无 Flyway 输出 |
+| 迁移报 `ERROR 1064 ... near 'VAR CHAR'` | SQL 里类型写错 | 改成 `VARCHAR(64)`，类型内部不能有空格 |
 | 8089 被占 | 上个后端没退 | `lsof -ti:8089 \| xargs kill` |
 | 页面 404 `/tracks` | 路由没注册 | 检查 `router/index.js` |
 
