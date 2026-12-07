@@ -131,31 +131,57 @@ import org.springframework.web.bind.annotation.PathVariable;       // 取 URL �
 
 ```java
 // GET /api/tracks/{id}/audio
-// 返回二进制音频，不是 ApiResponse；所以前端不能走 request()，要直接用 URL
+// 这个接口返回音频字节，不是 JSON；前端不能走 request()，要把 URL 直接给 <audio>
 @GetMapping("/{id}/audio")
 public ResponseEntity<Resource> audio(@PathVariable Long id) throws IOException {
-    // ① 按 id 查记录（查不到会抛 IllegalArgumentException → 400）
+
+    // ① 按 id 查记录；查不到会抛 IllegalArgumentException → 全局处理器转成 400
     Track track = trackService.get(id);
-    // ② 找到磁盘文件
+
+    // ② 用 stored_name 拼出磁盘绝对路径，并确认文件真的还在
     Path path = trackService.audioPath(track);
-    // ③ 包装成 Spring 认识的 Resource
+
+    // ③ FileSystemResource 是 Spring 对"磁盘文件"的包装
+    //    它实现了 Resource 接口，Spring 知道怎么把它写进响应体
     Resource resource = new FileSystemResource(path);
 
-    // ④ Content-Type：优先用数据库里存的，空就兜底成二进制流
+    // ④ 决定 Content-Type（如 audio/mpeg），浏览器据此选择播放器
+    //    数据库里为空就退化成二进制流，浏览器会当文件处理而不是播放
     MediaType type = MediaType.parseMediaType(
             track.getContentType() == null ? "application/octet-stream" : track.getContentType());
 
-    // ⑤ 组装响应：状态 200 + 类型 + inline（让浏览器内联播放，不触发下载）
+    // ⑤ ResponseEntity.ok() 不是"响应对象"，而是一个建造者：
+    //    它把状态码固定成 200，返回 BodyBuilder，后面才能继续链式调用
     return ResponseEntity.ok()
+
+            // ⑥ 设置 Content-Type 响应头
+            //    不设的话浏览器可能把 mp3 当文本，或者直接弹下载框
             .contentType(type)
-            // filename 用 UTF-8 编码，中文名才不会乱码
+
+            // ⑦ 设置 Content-Disposition，决定"页面内播放"还是"下载"
             .header(HttpHeaders.CONTENT_DISPOSITION,
+                    // inline()：浏览器当前页播放；换成 attachment() 就会触发下载
                     ContentDisposition.inline()
+                            // 第一个参数是文件名；第二个参数 UTF_8 让它按 RFC 5987 编码
+                            // 不传编码，中文文件名要么乱码，要么被截断
                             .filename(track.getOriginalName(), StandardCharsets.UTF_8)
+                            // 把 ContentDisposition 对象转成响应头需要的字符串
+                            // 结果形如：inline; filename*=UTF-8''%E6%AE%8B%E6%A9%9F.mp3
                             .toString())
+
+            // ⑧ body() 把文件放进响应体，并返回最终的 ResponseEntity<Resource>
+            //    没有这一步，前面的建造者不会真正变成响应
             .body(resource);
 }
 ```
+
+**这段为什么这么写**：
+
+- `ApiResponse` 是你自己的 JSON 壳；`ResponseEntity` 是 Spring 的 HTTP 响应对象，
+  能控制**状态码 + 任意响应头 + 二进制响应体**，所以播放接口不能用 `ApiResponse`。
+- 链式能成立，是因为 `ok()` 返回 `BodyBuilder`，`.contentType()`、`.header()` 都返回同一个建造者；
+  只有 `.body()` 才返回 `ResponseEntity`。
+- `inline` 和 `attachment` 的区别：`inline` 让浏览器就地播放，`attachment` 强制下载。
 
 ### 3.3 验证
 
