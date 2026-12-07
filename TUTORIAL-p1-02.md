@@ -486,6 +486,21 @@ public class Track {
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    // 【为什么写 toString】
+    // 不写的话，System.out.println(track) 只会打印 "io.tonika.track.Track@1a2b3c"，
+    // 写了才能看到每个字段的值，debug 时一眼就能确认数据对不对。
+    @Override
+    public String toString() {
+        return "Track{id=" + id
+                + ", title='" + title + "'"
+                + ", originalName='" + originalName + "'"
+                + ", storedName='" + storedName + "'"
+                + ", sizeBytes=" + sizeBytes
+                + ", contentType='" + contentType + "'"
+                + ", createdAt=" + createdAt
+                + "}";
+    }
 }
 ```
 
@@ -568,6 +583,8 @@ public class TrackService {
     // 构造器注入：Spring 自动把 TrackMapper 传进来（不用 new）
     public TrackService(TrackMapper trackMapper) {
         this.trackMapper = trackMapper;
+        // 【DEBUG】启动时打印一次：确认文件到底会存到哪个绝对路径
+        System.out.println("[DEBUG] 音频目录 = " + audioDir.toAbsolutePath());
     }
 
     public Track save(MultipartFile file, String title) throws IOException {
@@ -584,13 +601,22 @@ public class TrackService {
             throw new IllegalArgumentException("不支持的格式：" + ext);
         }
 
+        // 【DEBUG】看看到底收到了什么
+        System.out.println("[DEBUG] 收到文件 original=" + original
+                + ", ext=" + ext
+                + ", size=" + file.getSize() + " 字节"
+                + ", contentType=" + file.getContentType());
+
         // 3) 确保目录存在（第一次运行时还没有）
         Files.createDirectories(audioDir);
 
         // 4) 存储名用 UUID：避免重名、中文、以及 ../../ 这种路径穿越
         String storedName = UUID.randomUUID() + "." + ext;
         // toAbsolutePath() 很重要：传相对路径时 Spring 会相对临时目录解析
-        file.transferTo(audioDir.resolve(storedName).toAbsolutePath());
+        Path targetPath = audioDir.resolve(storedName).toAbsolutePath();
+        // 【DEBUG】文件到底落哪了？把这个路径复制到 Finder / 资源管理器里能看到
+        System.out.println("[DEBUG] 落盘路径 = " + targetPath);
+        file.transferTo(targetPath);
 
         // 5) 组装实体并写库
         Track track = new Track();
@@ -601,6 +627,8 @@ public class TrackService {
         track.setContentType(file.getContentType());
         track.setCreatedAt(LocalDateTime.now());
         trackMapper.insert(track);      // 执行 INSERT，成功后 id 会自动回填到 track
+        // 【DEBUG】打印整个对象：因为 Track 有 toString()，这里能看到所有字段（含自增 id）
+        System.out.println("[DEBUG] 入库成功 -> " + track);
         return track;
     }
 
@@ -608,7 +636,10 @@ public class TrackService {
         QueryWrapper<Track> q = new QueryWrapper<>();
         q.orderByDesc("id")             // 最新的在前
          .last("limit 50");             // 先写死 50 条；分页下一课再加
-        return trackMapper.selectList(q);
+        List<Track> list = trackMapper.selectList(q);
+        // 【DEBUG】查出来几条
+        System.out.println("[DEBUG] 查询到 " + list.size() + " 条记录");
+        return list;
     }
 }
 ```
@@ -660,6 +691,10 @@ public class TrackController {
             @RequestParam("file") MultipartFile file,                          // 文件本体
             @RequestParam(value = "title", required = false) String title)     // 标题，可选
             throws IOException {
+        // 【DEBUG】HTTP 层收到的参数（文件可能为 null，先判空再取名字）
+        System.out.println("[DEBUG] POST /api/tracks title=" + title
+                + ", file=" + (file == null ? "null" : file.getOriginalFilename())
+                + ", size=" + (file == null ? 0 : file.getSize()));
         return ApiResponse.ok(trackService.save(file, title));
     }
 
@@ -705,12 +740,16 @@ public class GlobalExceptionHandler {
     // 我们自己 throw 的 IllegalArgumentException（比如格式不支持）
     @ExceptionHandler(IllegalArgumentException.class)
     public ApiResponse<Void> handleBadRequest(IllegalArgumentException e) {
+        // 【DEBUG】把异常类型和消息打出来，方便定位是哪一步抛的
+        System.out.println("[DEBUG] 业务异常: " + e.getClass().getSimpleName() + " - " + e.getMessage());
         return ApiResponse.fail(400, e.getMessage());
     }
 
     // Spring 自己抛的"文件太大"
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ApiResponse<Void> handleTooLarge(MaxUploadSizeExceededException e) {
+        // 【DEBUG】文件超限时打印一下
+        System.out.println("[DEBUG] 文件超过大小限制: " + e.getMessage());
         return ApiResponse.fail(413, "文件超过大小限制");
     }
 }
@@ -784,6 +823,50 @@ curl -F "file=@/tmp/x.txt" localhost:8089/api/tracks
 ```
 
 控制台里应该能看到 MyBatis-Plus 打印的 `==>  Preparing: INSERT INTO tracks ...`。
+
+### 这些 `[DEBUG]` 打印长什么样
+
+按本课代码，一次成功上传会依次打出（后端终端，不是浏览器控制台）：
+
+```text
+[DEBUG] 音频目录 = /Users/simon/myrepo/Tonika/backend/storage/audio
+[DEBUG] POST /api/tracks title=测试歌, file=test.mp3, size=5242880
+[DEBUG] 收到文件 original=test.mp3, ext=mp3, size=5242880 字节, contentType=audio/mpeg
+[DEBUG] 落盘路径 = /Users/simon/myrepo/Tonika/backend/storage/audio/3f2a...c1.mp3
+[DEBUG] 入库成功 -> Track{id=1, title='测试歌', originalName='test.mp3', storedName='3f2a...c1.mp3', sizeBytes=5242880, contentType='audio/mpeg', createdAt=2026-12-07T11:30:00}
+==>  Preparing: INSERT INTO tracks ( title, original_name, ... ) VALUES ( ?, ?, ... )
+==> Parameters: 测试歌(String), test.mp3(String), ...
+<==    Updates: 1
+```
+
+查列表时：
+
+```text
+[DEBUG] 查询到 1 条记录
+==>  Preparing: SELECT id,title,... FROM tracks ORDER BY id DESC limit 50
+<==      Total: 1
+```
+
+传错误的文件时：
+
+```text
+[DEBUG] 收到文件 original=x.txt, ext=txt, size=3 字节, contentType=text/plain
+[DEBUG] 业务异常: IllegalArgumentException - 不支持的格式：txt
+```
+
+**每条打印对应哪一步**：
+
+| 打印 | 说明问题出在哪 |
+|---|---|
+| 没有"音频目录"这行 | Service 没被创建（检查 `@Service`、包扫描） |
+| 没有"POST /api/tracks"这行 | 请求没进 Controller（检查 URL、代理） |
+| 有"收到文件"但没有"落盘路径" | 在扩展名校验那一步就被拒了 |
+| 有"落盘路径"但没有"入库成功" | 写数据库失败（看后面 MyBatis 的报错） |
+| 有"入库成功"但 id 是 null | 主键没配 `@TableId(type = IdType.AUTO)` |
+
+> **这些 `System.out.println` 是学习用的**。上线前删掉，或换成 SLF4J：
+> `private static final Logger log = LoggerFactory.getLogger(TrackService.class);` 然后 `log.debug(...)`。
+> 原因：`System.out` 并发时会互相穿插，也没法按级别开关。
 
 ---
 
