@@ -395,7 +395,50 @@ mysql -u root tonika -e "desc tracks;"
 mkdir -p backend/src/main/java/io/tonika/track
 ```
 
+### 6.0 先看全景：一条上传请求穿过哪些文件
+
+```text
+浏览器（TracksView.vue）
+  │ POST /api/tracks  （multipart）
+  ▼
+Vite 代理（5173 → 8089）
+  ▼
+TrackController        ← HTTP 入口：收参数、包响应
+  ▼
+TrackService           ← 业务：校验、存文件、组装实体
+  ├─▶ 文件系统          storage/audio/<uuid>.mp3
+  └─▶ TrackMapper       ← 数据访问：发 SQL
+        ▼
+      MySQL  tracks 表
+  ▲
+  │ 返回 Track 对象
+TrackController → ApiResponse<Track> → 前端表格
+```
+
+**异常走另一条路**：任何一层 `throw`，都被 `GlobalExceptionHandler` 接住，转成 `ApiResponse.fail(...)`。
+
+| 层 | 文件 | 一句话职责 |
+|---|---|---|
+| 入口 | `TrackController` | 接 HTTP、调 Service、包响应 |
+| 业务 | `TrackService` | 校验、存文件、组装数据 |
+| 数据 | `TrackMapper` | 只发 SQL |
+| 模型 | `Track` | 一条记录的载体 |
+| 横切 | `GlobalExceptionHandler` | 统一异常出口 |
+| 装配 | `TonikaApplication` | 扫描 bean、注册 Mapper |
+
 ### 6.1 实体 `backend/src/main/java/io/tonika/track/Track.java`
+
+> **角色**：数据模型（实体）。一个 `Track` 对象 = `tracks` 表的一行。
+>
+> **谁创建它**：`TrackService` 里 `new Track()`，填好字段后交给 `TrackMapper.insert()`。
+>
+> **谁用它**：
+> - `TrackMapper` 读它的字段生成 `INSERT` / `SELECT` 的列；
+> - `TrackController` 把它包进 `ApiResponse` 返回；
+> - 前端 `TracksView.vue` 收到的是它的 JSON（`id`、`title`、`sizeBytes`…）。
+>
+> **它不做什么**：不写 SQL、不做校验、不碰 HTTP。只负责"装数据"。
+
 
 > **前置**：§5 的表已建好，字段要和下面一一对应。
 
@@ -451,6 +494,18 @@ public class Track {
 
 ### 6.2 Mapper `backend/src/main/java/io/tonika/track/TrackMapper.java`
 
+> **角色**：数据访问层（DAO）。唯一的职责是**跟数据库说话**。
+>
+> **谁调用它**：只有 `TrackService`（Controller 不会直接调它）。
+>
+> **它调用谁**：MyBatis-Plus 根据方法名 + 实体注解生成 SQL，打到 `tracks` 表。
+>
+> **它不做什么**：不写业务规则（比如"格式必须是 mp3"），那属于 Service。
+>
+> **为什么是空接口**：`BaseMapper<Track>` 已经提供了 `insert` / `selectList` / `deleteById` 等，
+> 需要复杂 SQL 时再在这里加方法 + XML。
+
+
 > **前置**：上一节（§6.1）的 `Track.java` 已存在。
 
 ```java
@@ -466,6 +521,19 @@ public interface TrackMapper extends BaseMapper<Track> {
 ```
 
 ### 6.3 服务 `backend/src/main/java/io/tonika/track/TrackService.java`
+
+> **角色**：业务层。**所有规则都在这里**：格式白名单、UUID 命名、目录创建、组装实体。
+>
+> **谁调用它**：只有 `TrackController`。
+>
+> **它调用谁**：
+> - `TrackMapper`（写库、查库）
+> - 文件系统（`Files.createDirectories`、`MultipartFile.transferTo`）
+>
+> **它不做什么**：不解析 HTTP 参数、不返回 `ApiResponse`（那是 Controller 的活）。
+>
+> **一句话**：Controller 只懂 HTTP，Mapper 只懂 SQL，Service 是中间那个"懂业务"的。
+
 
 > **前置**：上一节（§6.2）的 `TrackMapper.java` 已存在。
 
@@ -547,6 +615,17 @@ public class TrackService {
 
 ### 6.4 接口 `backend/src/main/java/io/tonika/track/TrackController.java`
 
+> **角色**：接口层（HTTP 入口）。只做三件事：**接参数 → 调 Service → 包响应**。
+>
+> **谁调用它**：浏览器发 `POST /api/tracks`（经 Vite 代理）或 `curl` 直接打 8089。
+>
+> **它调用谁**：`TrackService.upload(...)` / `trackService.latest()`。
+>
+> **它不做什么**：不写业务判断、不直接操作数据库、不 new 实体。
+>
+> **URL 怎么拼**：类上 `@RequestMapping("/api/tracks")` + 方法上 `@PostMapping` = `POST /api/tracks`。
+
+
 > **前置**：上一节（§6.3）的 `TrackService.java` 已存在。
 
 ```java
@@ -597,6 +676,18 @@ public class TrackController {
 
 ### 6.5 全局异常处理 `backend/src/main/java/io/tonika/web/GlobalExceptionHandler.java`
 
+> **角色**：横切组件。**所有 Controller 抛出的异常，都在这里统一转成 `ApiResponse`**。
+>
+> **谁调用它**：没人显式调用——Spring 捕获到异常后自动路由到这里。
+>
+> **它调用谁**：`ApiResponse.fail(400, 消息)`。
+>
+> **影响范围**：整个应用的所有 `@RestController`，不是某一个接口专用。
+>
+> **为什么需要它**：没有它，`TrackService` 里 `throw new IllegalArgumentException("不支持的格式")`
+> 会变成 500 + 一大段堆栈，前端只能显示"请求失败：HTTP 500"。
+
+
 > **前置**：`ApiResponse` 已存在（第一课建的，路径 `backend/src/main/java/io/tonika/web/ApiResponse.java`）。
 
 没有它，你传一个 `.txt` 会得到 500 + 一大段堆栈；有了它，返回统一格式的错误。
@@ -630,6 +721,19 @@ public class GlobalExceptionHandler {
 返回 200 + 业务码，前端就能显示"不支持的格式：txt"这种可读信息。
 
 ### 6.6 改启动类 `backend/src/main/java/io/tonika/TonikaApplication.java`
+
+> **角色**：应用入口 + 装配。它决定"哪些类会被 Spring 管理"。
+>
+> **谁调用它**：JVM 执行 `main()` 时调用。
+>
+> **它影响谁**：
+> - `@SpringBootApplication` 扫描 `io.tonika` 及其子包 → 找到 `TrackController`、`TrackService`、`GlobalExceptionHandler`；
+> - `@MapperScan("io.tonika.track")` → 把 `TrackMapper` 接口注册成可注入的 bean。
+>
+> **它不做什么**：不写业务、不写接口。只负责"把东西装配起来"。
+>
+> 不加 `@MapperScan` 的后果：`TrackService` 构造器要注入 `TrackMapper`，Spring 找不到 → 启动失败。
+
 
 `backend/src/main/java/io/tonika/TonikaApplication.java`：
 
