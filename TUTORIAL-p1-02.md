@@ -1153,7 +1153,9 @@ function sizeText(bytes) {
 }
 
 // 组件挂载后自动拉一次列表
-onMounted(load)
+onMounted(load) //onMounted 是什么它是 Vue 提供的一个函数，作用是： "我这儿有一个函数，先别执行；等组件挂载到页面之后，你帮我调一次。"
+
+
 </script>
 
 <template>
@@ -1406,12 +1408,14 @@ Tonika/
 
 ## 10. 下一课预告
 
-第三课开始碰音频本体：
+第三课先把曲库做成"能用的"（见 `TUTORIAL-p1-03.md`）：
 
-- 浏览器 `decodeAudioData` 解码
-- Web Worker 里跑 Essentia.js 算 chroma
-- 页面画波形 + chroma 热力图
-- 后端只收特征，不处理音频（对应 PLAN 的 P2）
+- 播放：`GET /api/tracks/{id}/audio` 返回音频流
+- 删除：删数据库记录 + 删磁盘文件
+- 搜索：按标题 / 原始文件名 LIKE
 
-> 本课的边界很清楚：**文件能传、能存、能列。**
-> 音频"听得懂"是第三课的事，别提前把 chroma 塞进 `TrackService`——两件事的失败原因完全不同。
+第四课才碰音频本体：`decodeAudioData` 解码、算时长、画波形。
+第五课再上 Web Worker + Essentia.js 的 chroma。
+
+> 为什么先做播放/删除/搜索：它们全是文件层 + SQL 层的问题，报错好定位。
+> 一旦引入解码，失败原因会变成"采样率 / 声道 / AudioContext 限制"，和 CRUD 混在一起很难查。
