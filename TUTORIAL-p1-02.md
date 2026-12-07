@@ -803,6 +803,26 @@ public class GlobalExceptionHandler {
 因为前端的 `client.js` 约定"HTTP 非 2xx 就抛 `请求失败：HTTP xxx`"，会丢掉后端给的具体原因；
 返回 200 + 业务码，前端就能显示"不支持的格式：txt"这种可读信息。
 
+#### 为什么返回 `ApiResponse<Void>` 而不是 `void`
+
+| | `void` | `Void` |
+|---|---|---|
+| 是什么 | **关键字** | **类**（`java.lang.Void`） |
+| 用途 | 方法没有返回值 | 当泛型参数，表示"这里没有数据" |
+| 能 `return null` 吗 | ❌ 只能 `return;` | ✅ 泛型位置只能放 `null` |
+| 能写 `void x` 吗 | ✅ | ❌ |
+
+```java
+public void a() { return; }                  // 真没有返回值，不能 return null
+
+public ApiResponse<Void> b() {               // 有返回值：一个 ApiResponse 对象
+    return ApiResponse.fail(400, "错误");     // 等价于 new ApiResponse<>(400, "错误", null)
+}
+```
+
+`ApiResponse<Void>` 读作："返回一个 `ApiResponse` 对象，它的 `data` 字段类型是 `Void`"。
+`Void` 没有实例（构造器是 private），所以 `data` 只能是 `null`——**方法确实 `return` 了东西，不是 void**。
+
 ### 6.6 改启动类 `backend/src/main/java/io/tonika/TonikaApplication.java`
 
 > **角色**：应用入口 + 装配。它决定"哪些类会被 Spring 管理"。
