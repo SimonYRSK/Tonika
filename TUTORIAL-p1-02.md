@@ -222,12 +222,8 @@ spring.application.name=tonika
 server.port=8089
 
 # ==================== 数据库连接 ====================
-# JDBC URL 的格式：jdbc:mysql://主机:端口/库名?参数1&参数2
-#   localhost    MySQL 所在机器（本机）
-#   3306         MySQL 端口（不是后端端口 8089）
-#   tonika       库名
-#   useUnicode=true&characterEncoding=utf8  中文不乱码
-#   serverTimezone=Asia/Shanghai            时区，不写时间会差 8 小时
+# JDBC URL：主机:端口/库名?参数。3306 是 MySQL 端口，不是后端 8089
+# characterEncoding=utf8 防中文乱码；serverTimezone 不写会差 8 小时
 spring.datasource.url=jdbc:mysql://localhost:3306/tonika?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
 # 用户名。Homebrew 安装的 MySQL 默认是 root
@@ -459,58 +455,50 @@ TrackController → ApiResponse<Track> → 前端表格
 > **前置**：§5 的表已建好，字段要和下面一一对应。
 
 ```java
-// 包声明：必须和文件所在目录 io/tonika/track 对应
+// 包声明：必须和目录 io/tonika/track 对应
 package io.tonika.track;
 
-// 上传时间用 LocalDateTime（Java 8 时间类），对应 SQL 的 TIMESTAMP
+// 上传时间用 LocalDateTime，对应 SQL 的 TIMESTAMP
 import java.time.LocalDateTime;
 
-// 下面三个是 MyBatis-Plus 的注解，用来告诉 ORM 这个类怎么映射到表
-import com.baomidou.mybatisplus.annotation.IdType;      // 主键策略：AUTO 自增 / INPUT 手填 / ASSIGN_ID 雪花
-import com.baomidou.mybatisplus.annotation.TableId;     // 标在"主键字段"上
-import com.baomidou.mybatisplus.annotation.TableName;   // 标在"类"上，指定表名
+// MP 注解：IdType 主键策略 / TableId 标主键 / TableName 标表名
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
 
-// 类级注解：这个类 ↔ tracks 表
-// 不写的话 MP 默认用类名首字母小写当表名（Track → track），和实际表名 tracks 对不上
+// 这个类对应 tracks 表；不写默认用类名小写 track，和表名对不上
 @TableName("tracks")
-public class Track {                    // 一个 Track 对象 = tracks 表的一行记录
+public class Track {                    // 一个对象 = 表里一行
 
-    // 主键字段。@TableId 说明"这是主键"
-    // type = IdType.AUTO 表示"主键值由数据库自增生成"，插入时不用给
+    // 主键；IdType.AUTO = 数据库自增，插入时不用给
     @TableId(type = IdType.AUTO)
     private Long id;                    // 用 Long 不用 long：插入前是 null，表示"还没有 id"
 
-    // 下面 6 个字段和表列一一对应。
-    // Java 驼峰 ↔ 数据库下划线（originalName ↔ original_name），
-    // MP 默认开启 map-underscore-to-camel-case，会自动转换，不用写 @TableField
-    private String title;               // 标题        → title
-    private String originalName;        // 原始文件名  → original_name
-    private String storedName;          // 存储文件名  → stored_name
-    private Long sizeBytes;             // 大小(字节)  → size_bytes
-    private String contentType;         // MIME 类型   → content_type
-    private LocalDateTime createdAt;    // 上传时间    → created_at
+    // 下面 6 个字段对应表列，驼峰↔下划线由 MP 自动转换
+    private String title;               // → title
+    private String originalName;        // → original_name
+    private String storedName;          // → stored_name
+    private Long sizeBytes;             // → size_bytes
+    private String contentType;         // → content_type
+    private LocalDateTime createdAt;    // → created_at
 
-    // 以下每个 getter/setter 对应上面一个字段。
-    // 为什么需要：MP 反射读写字段靠它们；Spring 序列化 JSON 也靠它们。
-    // 少了某个 setter，查询出来的那一列就会是 null。
-    public Long getId() { return id; }                          // 读主键 id
-    public void setId(Long id) { this.id = id; }                // 写主键 id（MP 回填自增 id 时调用）
-    public String getTitle() { return title; }                  // 读标题
-    public void setTitle(String title) { this.title = title; }  // 写标题
+    // getter/setter：MP 读写字段、Jackson 序列化都靠它们；少一个该字段就是 null
+    public Long getId() { return id; }                          // 读 id
+    public void setId(Long id) { this.id = id; }                // 写 id（MP 回填自增 id 用）
+    public String getTitle() { return title; }                  // 读 title
+    public void setTitle(String title) { this.title = title; }  // 写 title
     public String getOriginalName() { return originalName; }    // 读原始文件名
     public void setOriginalName(String originalName) { this.originalName = originalName; }  // 写原始文件名
     public String getStoredName() { return storedName; }        // 读存储文件名
     public void setStoredName(String storedName) { this.storedName = storedName; }          // 写存储文件名
     public Long getSizeBytes() { return sizeBytes; }            // 读大小
     public void setSizeBytes(Long sizeBytes) { this.sizeBytes = sizeBytes; }                // 写大小
-    public String getContentType() { return contentType; }      // 读 MIME 类型
-    public void setContentType(String contentType) { this.contentType = contentType; }      // 写 MIME 类型
+    public String getContentType() { return contentType; }      // 读 MIME
+    public void setContentType(String contentType) { this.contentType = contentType; }      // 写 MIME
     public LocalDateTime getCreatedAt() { return createdAt; }   // 读上传时间
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }       // 写上传时间
 
-    // 覆盖 Object 的 toString。
-    // Object 默认实现返回 "类名@哈希码"（如 Track@1a2b3c），看不出字段值；
-    // 覆盖后 System.out.println(track) 和 "字符串" + track 都能打印完整字段，方便调试
+    // 覆盖 Object 的 toString：不覆盖时打印的是 Track@1a2b3c
     @Override
     public String toString() {
         return "Track{id=" + id                                 // 拼 id
@@ -518,8 +506,8 @@ public class Track {                    // 一个 Track 对象 = tracks 表的�
                 + ", originalName='" + originalName + "'"       // 拼原始文件名
                 + ", storedName='" + storedName + "'"           // 拼存储文件名
                 + ", sizeBytes=" + sizeBytes                    // 拼大小
-                + ", contentType='" + contentType + "'"         // 拼 MIME 类型
-                + ", createdAt=" + createdAt                    // 拼上传时间
+                + ", contentType='" + contentType + "'"         // 拼 MIME
+                + ", createdAt=" + createdAt                    // 拼时间
                 + "}";
     }
 }
@@ -544,29 +532,18 @@ public class Track {                    // 一个 Track 对象 = tracks 表的�
 > **前置**：上一节（§6.1）的 `Track.java` 已存在。
 
 ```java
-// 包声明：和 Track 实体同包
+// 包声明：和 Track 同包
 package io.tonika.track;
 
-// 引入 MP 的通用 Mapper 父接口，CRUD 方法都在它里面
+// 引入 MP 通用 Mapper 父接口，CRUD 方法都在里面
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
-// 是 interface 不是 class。
-// 运行时 MP 用动态代理生成实现类，所以这里不用写实现。
-// 泛型 <Track> 告诉 MP：这个 Mapper 操作 Track 对应的表（tracks）
+// 接口不是类：运行时 MP 用动态代理生成实现；泛型 <Track> 指定操作哪张表
 public interface TrackMapper extends BaseMapper<Track> {
 
-    // 这里什么都不用写，BaseMapper 已经提供：
-    //   insert(track)        → INSERT INTO tracks ...
-    //   selectById(1L)       → SELECT ... WHERE id = 1
-    //   selectList(wrapper)  → SELECT ... WHERE ... ORDER BY ... LIMIT ...
-    //   selectCount(wrapper) → SELECT COUNT(*) ... WHERE ...
-    //   updateById(track)    → UPDATE ... WHERE id = ?
-    //   deleteById(1L)       → DELETE ... WHERE id = 1
-    //
-    // 需要复杂 SQL（多表、聚合）时，在这里加方法，再配一个同名 XML。
-    //
-    // 这个接口之所以能被注入到 Service，靠的是启动类上的
-    // @MapperScan("io.tonika.track")；没有它 Spring 找不到这个 Mapper。
+    // 空接口即可：BaseMapper 已提供 insert / selectById / selectList / updateById / deleteById
+    // 复杂 SQL 时在这里加方法 + 同名 XML
+    // 能被注入靠启动类的 @MapperScan("io.tonika.track")
 }
 ```
 
@@ -590,155 +567,103 @@ public interface TrackMapper extends BaseMapper<Track> {
 // 包声明：必须和目录 io/tonika/track 对应
 package io.tonika.track;
 
-// ===== 下面这些 import 是"用到哪个类就引哪个"，不引就报"找不到符号" =====
+// import：用到哪个类就引哪个
 import java.io.IOException;                        // transferTo 落盘会抛 IO 异常
-import java.nio.file.Files;                        // Files.createDirectories 用来建目录
-import java.nio.file.Path;                         // Path 是 NIO 的路径对象
-import java.nio.file.Paths;                        // Paths.get 用来拼路径
-import java.time.LocalDateTime;                    // 记录上传时间
-import java.util.List;                             // 查询结果用 List
-import java.util.Set;                              // 白名单用 Set
-import java.util.UUID;                             // 生成随机文件名
+import java.nio.file.Files;                        // 建目录
+import java.nio.file.Path;                         // 路径对象
+import java.nio.file.Paths;                        // 拼路径
+import java.time.LocalDateTime;                    // 上传时间
+import java.util.List;                             // 查询结果
+import java.util.Set;                              // 白名单
+import java.util.UUID;                             // 随机文件名
 
-import org.springframework.stereotype.Service;     // @Service：把这个类注册成 Spring bean
-import org.springframework.web.multipart.MultipartFile;  // Spring 对"上传文件"的抽象
+import org.springframework.stereotype.Service;     // @Service：注册成 Spring bean
+import org.springframework.web.multipart.MultipartFile;  // 上传文件抽象
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;  // 用 Java 拼查询条件
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;  // 拼查询条件
 
-// @Service 的作用：让 Spring 在启动时创建这个类的实例并放进容器，
-// 这样 TrackController 的构造器才能拿到它。不写的话，注入时会报"找不到 bean"。
+// 注册为业务 bean，Controller 才能注入它
 @Service
 public class TrackService {
 
-    // private：只在本类内部使用
-    // static：属于类，不属于某个对象（所有实例共用一份）
-    // final：引用一旦赋值不能再改，防止被误改
-    // Set<String>：存放字符串的集合，自动去重
-    // Set.of(...)：Java 9+ 快速创建"不可变集合"，创建后不能增删
-    // contains 查找是 O(1)，比 List 快
+    // static final：属于类且不可改；Set.of 建不可变集合，contains 是 O(1)
     private static final Set<String> ALLOWED = Set.of("mp3", "wav", "ogg", "m4a", "flac");
 
-    // private final：成员变量，构造后不可改
-    // Path：路径对象（比 String 更安全，能 resolve、toAbsolutePath）
-    // Paths.get("storage", "audio")：拼成 storage/audio
-    // 注意：这是相对路径，相对的是"JVM 工作目录"，不是类文件所在目录
+    // final：构造后不可改；相对路径的基准是 JVM 工作目录，不是类文件位置
     private final Path audioDir = Paths.get("storage", "audio");
 
-    // 成员变量：类型是 TrackMapper 接口
-    // 这里只是"声明我需要它"，具体对象由构造器传进来
-    // final：必须且只能在构造器（或声明处）赋值一次
+    // 依赖：由构造器注入，final 要求必须赋值一次
     private final TrackMapper trackMapper;
 
-    // 构造器：Spring 创建 TrackService 时调用它。
-    // 单构造器时 Spring 会自动按参数类型注入，不需要写 @Autowired。
-    // 为什么参数是 TrackMapper：为了让外部把"数据库访问对象"传进来，而不是自己 new
-    // （TrackMapper 是接口，实现由 MP 动态生成，自己 new 不出来）
+    // 构造器注入：Spring 创建本类时把 TrackMapper 传进来
     public TrackService(TrackMapper trackMapper) {
-        // 把参数存进成员变量，否则构造器结束后参数就没了，save/latest 用不到
-        // this.trackMapper 指"本对象的字段"，右边的 trackMapper 指"构造器参数"
-        this.trackMapper = trackMapper;
-
-        // 【DEBUG】启动时打印一次绝对路径，确认文件到底会存到哪个目录
-        System.out.println("[DEBUG] 音频目录 = " + audioDir.toAbsolutePath());
+        this.trackMapper = trackMapper;             // 存起来供 save/latest 用
+        System.out.println("[DEBUG] 音频目录 = " + audioDir.toAbsolutePath());  // 确认落盘目录
     }
 
-    // 保存上传文件：校验 → 落盘 → 写库，最后返回入库后的实体
-    // MultipartFile 是 Spring 对上传文件的封装，能取名字、大小、类型、内容
-    // throws IOException：transferTo 写磁盘可能失败，声明出来交给上层处理
+    // 保存：校验 → 落盘 → 写库
     public Track save(MultipartFile file, String title) throws IOException {
 
-        // 没选文件（null）或选了空文件（0 字节）→ 直接拒绝
+        // 没选文件或空文件 → 拒绝
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("文件为空");
         }
 
-        // 取原始文件名。getOriginalFilename() 可能返回 null（某些客户端不带文件名）
-        // 三元运算 A ? B : C：A 成立取 B，否则取 C —— 这里 null 就兜底成 "unknown"
+        // 取文件名；可能为 null，用三元运算兜底成 "unknown"
         String original = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
 
-        // 找最后一个 "." 的下标（从 0 开始），找不到返回 -1
-        // 用 lastIndexOf 不用 indexOf：文件名可能有多个点，如 my.song.v2.mp3
+        // 找最后一个 "." 的下标；找不到返回 -1。用 last 是因文件名可能多点
         int dot = original.lastIndexOf('.');
 
-        // dot >= 0 表示找到了点
-        // substring(dot + 1) 从点的下一位截到末尾；toLowerCase() 转小写（MP3 → mp3）
-        // 没找到点就是空字符串，后面会被白名单拒绝
+        // 有 "." 则从下一位截到末尾并转小写；没有则是空字符串
         String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase() : "";
 
-        // 不在白名单里 → 主动抛异常，中断流程
-        // 这个异常会被 GlobalExceptionHandler 接住，转成 {"code":400,"message":"..."}
+        // 不在白名单 → 抛异常，由 GlobalExceptionHandler 转成 code=400
         if (!ALLOWED.contains(ext)) {
             throw new IllegalArgumentException("不支持的格式：" + ext);
         }
 
-        // 建目录：已存在不报错；父目录不存在会一起创建
+        // 建目录：已存在不报错，父目录会一起创建
         Files.createDirectories(audioDir);
 
-        // 用随机 UUID 当文件名，避免：重名覆盖、中文路径问题、../../ 路径穿越
-        // 保留原扩展名，方便以后按类型处理
+        // UUID 当文件名：避免重名、中文、路径穿越
         String storedName = UUID.randomUUID() + "." + ext;
 
-        // resolve：在目录后面拼文件名 → storage/audio/xxx.mp3
-        // toAbsolutePath：转绝对路径。必须转！否则 transferTo 会相对临时目录解析，文件存到意外位置
+        // 拼绝对路径；必须绝对，否则 transferTo 会相对临时目录解析
         Path targetPath = audioDir.resolve(storedName).toAbsolutePath();
+        System.out.println("[DEBUG] 落盘路径 = " + targetPath);   // 打印落盘位置
 
-        // 【DEBUG】打印落盘路径，方便去磁盘上核对文件是否存在
-        System.out.println("[DEBUG] 落盘路径 = " + targetPath);
-
-        // 把上传的内容写到磁盘
+        // 把上传内容写到磁盘
         file.transferTo(targetPath);
 
-        // new Track()：创建实体对象，一行记录对应一个对象
+        // 新建实体，逐个字段赋值
         Track track = new Track();
+        track.setTitle(title == null || title.isBlank() ? original : title.trim());  // 没标题用文件名
+        track.setOriginalName(original);            // 原始文件名
+        track.setStoredName(storedName);            // 存储文件名
+        track.setSizeBytes(file.getSize());         // 字节数
+        track.setContentType(file.getContentType()); // MIME 类型
+        track.setCreatedAt(LocalDateTime.now());    // 上传时间
 
-        // 标题：用户传了就 trim 后使用；没传或只有空格，就用原始文件名
-        // isBlank() 能挡住 "" 和 "   " 两种空
-        track.setTitle(title == null || title.isBlank() ? original : title.trim());
-
-        // 原始文件名：给用户看的
-        track.setOriginalName(original);
-
-        // 存储文件名：服务器上真实的名字（UUID）
-        track.setStoredName(storedName);
-
-        // 文件大小：字节数
-        track.setSizeBytes(file.getSize());
-
-        // MIME 类型：如 audio/mpeg
-        track.setContentType(file.getContentType());
-
-        // 上传时间：由应用层给（不依赖数据库默认值），保证对象里立刻有值
-        track.setCreatedAt(LocalDateTime.now());
-
-        // 执行 INSERT。成功后 MP 会把数据库生成的自增 id 回填到 track.getId()
+        // 执行 INSERT；成功后 MP 把自增 id 回填到 track
         trackMapper.insert(track);
+        System.out.println("[DEBUG] 入库成功 -> " + track);   // 打印完整对象
 
-        // 【DEBUG】打印整个对象：因为 Track 写了 toString()，能看到所有字段（含 id）
-        System.out.println("[DEBUG] 入库成功 -> " + track);
-
-        // 返回入库后的对象，Controller 会把它包进 ApiResponse
         return track;
     }
 
-    // 查最近 50 条记录
+    // 查最近 50 条
     public List<Track> latest() {
 
-        // QueryWrapper：用 Java 代码拼 SQL 条件，不用手写 SQL 字符串
-        // 泛型 <Track> 是为了让编译器检查列名等方法调用
+        // QueryWrapper：用 Java 拼查询条件，不写 SQL 字符串
         QueryWrapper<Track> q = new QueryWrapper<>();
 
-        // orderByDesc("id")：拼 ORDER BY id DESC，id 大的（新的）在前
-        // .last("limit 50")：在 SQL 末尾追加 limit 50
-        //   last 是 Join 接口的 default 方法，参数原样拼接到 SQL 末尾，不做转义
-        //   所以这里只能放常量；如果放用户输入会有 SQL 注入风险
+        // ORDER BY id DESC，末尾追加 limit 50；last 原样拼接，只能放常量
         q.orderByDesc("id").last("limit 50");
 
-        // selectList(q)：这一刻才真正执行 SQL
-        // MP 读 q 里的片段 → 生成完整 SQL → JDBC 发给 MySQL → 把结果映射成 List<Track>
+        // selectList 这一刻才执行 SQL，并映射成 List<Track>
         List<Track> list = trackMapper.selectList(q);
-
-        // 【DEBUG】打印查到的条数，确认查询是否命中
-        System.out.println("[DEBUG] 查询到 " + list.size() + " 条记录");
+        System.out.println("[DEBUG] 查询到 " + list.size() + " 条记录");   // 打印条数
 
         return list;
     }
@@ -763,85 +688,55 @@ public class TrackService {
 // 包声明：和 Service 同包
 package io.tonika.track;
 
-// ===== import：用到哪个类就引哪个 =====
+// import：用到哪个类就引哪个
 import java.io.IOException;                           // 存文件可能抛 IO 异常
-import java.util.List;                                // list() 的返回类型
+import java.util.List;                                // list() 返回类型
 
-import org.springframework.web.bind.annotation.GetMapping;      // 把 GET 请求绑到方法
-import org.springframework.web.bind.annotation.PostMapping;     // 把 POST 请求绑到方法
-import org.springframework.web.bind.annotation.RequestMapping;  // 给整个类加 URL 前缀
-import org.springframework.web.bind.annotation.RequestParam;    // 取请求里的参数
-import org.springframework.web.bind.annotation.RestController;  // 返回值直接当响应体
-import org.springframework.web.multipart.MultipartFile;         // 接收上传的文件
+import org.springframework.web.bind.annotation.GetMapping;      // GET 映射
+import org.springframework.web.bind.annotation.PostMapping;     // POST 映射
+import org.springframework.web.bind.annotation.RequestMapping;  // 类级前缀
+import org.springframework.web.bind.annotation.RequestParam;    // 取请求参数
+import org.springframework.web.bind.annotation.RestController;  // 返回值即响应体
+import org.springframework.web.multipart.MultipartFile;         // 上传文件
 
-import io.tonika.web.ApiResponse;                     // 跨包使用，必须 import（同包才不用）
+import io.tonika.web.ApiResponse;                     // 跨包使用，必须 import
 
-// @RestController = @Controller + @ResponseBody
-//   含义：这个类的每个方法，返回值直接写进 HTTP 响应体（被 Jackson 转成 JSON），
-//   不去找模板页面。前后端分离项目一律用它。
+// @RestController：方法返回值直接写进响应体（JSON），不走模板
 @RestController
-// @RequestMapping("/api/tracks") 是"类级前缀"：
-//   下面方法上的路径都会自动拼在它后面，最终 URL = /api/tracks + 方法路径
+// 类级前缀：类里所有接口都以 /api/tracks 开头
 @RequestMapping("/api/tracks")
 public class TrackController {
 
-    // 成员变量：类型是 TrackService，表示"这个 Controller 需要业务层帮忙"
-    // private：只在本类内用
-    // final：构造完成后不能再指向别的对象（防止运行时被替换成另一个实现）
-    // 为什么类型是 Service 而不是 Mapper：Controller 只跟业务层打交道，
-    // 直接调 Mapper 会把"业务规则"漏到接口层，以后复用/测试都麻烦
+    // 依赖业务层；private 只本类用，final 构造后不可换
     private final TrackService trackService;
 
-    // 构造器：Spring 创建 TrackController 时会调用它。
-    // 为什么参数是 TrackService：Spring 看到构造器需要一个 TrackService，
-    //   就去容器里找已经创建好的那个 bean 传进来 —— 这叫"构造器注入"。
-    // 为什么不用写 @Autowired：这个类只有一个构造器，Spring 4.3+ 会自动用它注入。
-    // 为什么不能在这里 new TrackService()：
-    //   TrackService 自己也需要 TrackMapper，而 TrackMapper 是接口、
-    //   实现由 Spring 动态生成，手动 new 拿不到；
-    //   而且 new 出来的对象不受容器管理，会丢掉单例、事务代理等能力。
+    // Spring 创建本类时调用，并把容器里的 TrackService 传进来（构造器注入）
+    // 不用 @Autowired：只有一个构造器时 Spring 自动用它
     public TrackController(TrackService trackService) {
-        // 把 Spring 传进来的对象保存到成员变量。
-        // 必须存：构造器参数是局部变量，构造器执行完就没了，
-        // 下面的 upload() / list() 要靠这个成员变量调用 Service。
+        // 存进成员变量，后面 upload()/list() 要用
         this.trackService = trackService;
     }
 
-    // 上传接口：POST /api/tracks
-    // 请求格式必须是 multipart/form-data（表单里带文件）
+    // POST /api/tracks，请求格式 multipart/form-data
     @PostMapping
     public ApiResponse<Track> upload(
+            @RequestParam("file") MultipartFile file,                      // 表单字段 file
+            @RequestParam(value = "title", required = false) String title  // title 可选
+    ) throws IOException {                            // 落盘可能抛 IO 异常
 
-            // @RequestParam("file")：从请求里取名为 file 的字段
-            // 名字必须和前端 FormData.append('file', ...) 完全一致
-            // MultipartFile：Spring 对上传文件的封装
-            @RequestParam("file") MultipartFile file,
-
-            // @RequestParam(value = "title", required = false)：
-            //   取名为 title 的字段；required = false 表示可以不传
-            // 不写 required = false 时，前端不传就会报 400
-            @RequestParam(value = "title", required = false) String title
-
-    // throws IOException：save() 里 transferTo 写磁盘可能抛 IO 异常，
-    // 这里声明出来，由全局异常处理器统一处理
-    ) throws IOException {
-
-        // 【DEBUG】打印 HTTP 层收到的参数，确认前端传对了
-        // file 可能为 null（没传文件），所以先判空再取文件名
+        // 打印 HTTP 层收到的参数；file 可能为 null 先判空
         System.out.println("[DEBUG] POST /api/tracks title=" + title
                 + ", file=" + (file == null ? "null" : file.getOriginalFilename())
                 + ", size=" + (file == null ? 0 : file.getSize()));
 
-        // 调业务层保存，再把结果包成统一响应壳（code=0, data=Track）
-        // 返回类型 ApiResponse<Track> 表示：data 字段里装一个 Track
+        // 调 Service 保存，包成统一响应壳（code=0）
         return ApiResponse.ok(trackService.save(file, title));
     }
 
-    // 列表接口：GET /api/tracks
+    // GET /api/tracks
     @GetMapping
-    public ApiResponse<List<Track>> list() {          // data 里装的是一个 Track 列表
-
-        // 调业务层查询，包成统一响应壳返回
+    public ApiResponse<List<Track>> list() {          // data 是 Track 列表
+        // 调 Service 查询，包成统一响应壳
         return ApiResponse.ok(trackService.latest());
     }
 }
@@ -871,42 +766,34 @@ public class TrackController {
 // 包声明：和 ApiResponse 同包
 package io.tonika.web;
 
-// 三个 import：
-import org.springframework.web.bind.annotation.ExceptionHandler;       // 指定"处理哪种异常"
-import org.springframework.web.bind.annotation.RestControllerAdvice;  // 全局拦截所有 Controller
-import org.springframework.web.multipart.MaxUploadSizeExceededException;  // 文件超限异常
+// 三个 import
+import org.springframework.web.bind.annotation.ExceptionHandler;       // 指定处理哪种异常
+import org.springframework.web.bind.annotation.RestControllerAdvice;  // 全局拦截
+import org.springframework.web.multipart.MaxUploadSizeExceededException;  // 超限异常
 
-// @RestControllerAdvice：作用于所有 @RestController 的"切面"。
-// 作用：任何 Controller 里抛出的异常，都会先到这里，而不是直接变成 500 页面。
-// 为什么需要：没有它，Service 里 throw 的异常会返回 500 + 一大段堆栈，
-// 前端只能看到"请求失败"，看不到"不支持的格式：txt"这种原因。
+// 作用于所有 @RestController：异常先到这里，不直接变 500 页面
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    // @ExceptionHandler(IllegalArgumentException.class)：
-    //   只处理 IllegalArgumentException 这一种，别的异常不受影响
-    // 参数 e 就是被捕获的那个异常对象
+    // 只处理 IllegalArgumentException（我们自己 throw 的）
     @ExceptionHandler(IllegalArgumentException.class)
     public ApiResponse<Void> handleBadRequest(IllegalArgumentException e) {
 
-        // 【DEBUG】打印异常类型和消息，方便定位是哪一步抛的
+        // 打印异常类型和消息，方便定位
         System.out.println("[DEBUG] 业务异常: " + e.getClass().getSimpleName() + " - " + e.getMessage());
 
-        // 返回统一响应壳：code=400，data 为 null（所以泛型用 Void）
-        // 注意这里 HTTP 状态码仍是 200，靠业务码 400 表达错误 —— 见下面说明
+        // 返回统一壳，code=400，data 为 null 所以泛型用 Void
         return ApiResponse.fail(400, e.getMessage());
     }
 
-    // @ExceptionHandler(MaxUploadSizeExceededException.class)：
-    //   只处理"上传文件超过 multipart 限制"这一种
-    // 这个异常由 Spring 自己抛出，不是我们 throw 的
+    // 只处理"文件超过 multipart 限制"，由 Spring 自己抛出
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ApiResponse<Void> handleTooLarge(MaxUploadSizeExceededException e) {
 
-        // 【DEBUG】打印一下，确认是"超限"而不是别的错
+        // 打印确认是超限而不是别的错
         System.out.println("[DEBUG] 文件超过大小限制: " + e.getMessage());
 
-        // code=413（HTTP 语义里的 Payload Too Large），消息给人看
+        // code=413 对应 Payload Too Large
         return ApiResponse.fail(413, "文件超过大小限制");
     }
 }
@@ -933,38 +820,29 @@ public class GlobalExceptionHandler {
 `backend/src/main/java/io/tonika/TonikaApplication.java`：
 
 ```java
-// 包声明：这是根包，io.tonika 下面所有子包都会被扫描
+// 包声明：根包，下面所有子包都会被扫描
 package io.tonika;
 
-// @MapperScan 来自 MyBatis 的 Spring 集成包
+// @MapperScan 来自 MyBatis 的 Spring 集成
 import org.mybatis.spring.annotation.MapperScan;
 // SpringApplication.run 在这里
 import org.springframework.boot.SpringApplication;
 // 三合一注解
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-// @SpringBootApplication = 三个注解的合集：
-//   ① @Configuration        —— 这个类是配置类
-//   ② @EnableAutoConfiguration —— 按依赖自动配置（看到 MySQL 驱动就配数据源等）
-//   ③ @ComponentScan        —— 扫描"当前包及子包"下的 @Component/@Service/@RestController
-// 因为本类在 io.tonika，所以 io.tonika.* 下的类都会被找到
+// @SpringBootApplication = @Configuration + @EnableAutoConfiguration + @ComponentScan
+// 本类在 io.tonika，所以 io.tonika.* 下的 bean 都会被扫到
 @SpringBootApplication
 
-// @MapperScan("io.tonika.track")：
-//   告诉 MyBatis-Plus 去这个包下找 Mapper 接口，并为每个接口生成代理实现、注册成 bean。
-//   不写的话，TrackService 构造器要注入 TrackMapper 时会报
-//   "required a bean of type 'TrackMapper' that could not be found"。
+// 扫描 track 包下的 Mapper 接口并注册成 bean
+// 不写的话，注入 TrackMapper 时会报"找不到 bean"
 @MapperScan("io.tonika.track")
 public class TonikaApplication {
 
-    // main 是 Java 程序入口，JVM 启动时执行这一行
+    // JVM 入口
     public static void main(String[] args) {
 
-        // SpringApplication.run 做一整套启动：
-        //   创建容器 → 扫描并实例化 bean → 读 application.properties
-        //   → 连数据库 → Flyway 执行迁移 → 启动 Tomcat → 注册 Mapper
-        // 参数 1：启动类（告诉它从哪个包开始扫描）
-        // 参数 2：命令行参数（这里用不到，原样传进去）
+        // 建容器 → 扫描 bean → 读配置 → 连库 → Flyway 迁移 → 起 Tomcat
         SpringApplication.run(TonikaApplication.class, args);
     }
 }
