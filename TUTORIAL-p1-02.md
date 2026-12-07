@@ -25,6 +25,10 @@
 
 **端口**：你自己把后端改成了 **8089**，前端代理也指向 8089。本课全部按 **8089** 写。
 
+**路径约定**：本课所有路径都从项目根目录 `~/myrepo/Tonika/` 算起。
+凡是"新建文件"，都写**从项目根开始的完整路径**（例如 `backend/src/main/java/io/tonika/track/Track.java`），
+不写 `track/Track.java` 这种要靠猜的短路径。
+
 ---
 
 ## 1. 开工前自查
@@ -385,7 +389,13 @@ mysql -u root tonika -e "desc tracks;"
 
 ## 6. 后端代码（5 个新文件 + 1 处修改）
 
-### 6.1 实体 `track/Track.java`
+先建包目录（从项目根开始算）：
+
+```bash
+mkdir -p backend/src/main/java/io/tonika/track
+```
+
+### 6.1 实体 `backend/src/main/java/io/tonika/track/Track.java`
 
 > **前置**：§5 的表已建好，字段要和下面一一对应。
 
@@ -439,9 +449,9 @@ public class Track {
 **为什么字段名和列名对得上**：MyBatis-Plus 默认开启 `map-underscore-to-camel-case`，
 `originalName` 会自动映射 `original_name`，不用写 `@TableField`。
 
-### 6.2 Mapper `track/TrackMapper.java`
+### 6.2 Mapper `backend/src/main/java/io/tonika/track/TrackMapper.java`
 
-> **前置**：`Track.java` 已存在。
+> **前置**：上一节（§6.1）的 `Track.java` 已存在。
 
 ```java
 package io.tonika.track;
@@ -455,9 +465,9 @@ public interface TrackMapper extends BaseMapper<Track> {
 }
 ```
 
-### 6.3 服务 `track/TrackService.java`
+### 6.3 服务 `backend/src/main/java/io/tonika/track/TrackService.java`
 
-> **前置**：`TrackMapper.java` 已存在。
+> **前置**：上一节（§6.2）的 `TrackMapper.java` 已存在。
 
 ```java
 package io.tonika.track;
@@ -535,9 +545,9 @@ public class TrackService {
 }
 ```
 
-### 6.4 接口 `track/TrackController.java`
+### 6.4 接口 `backend/src/main/java/io/tonika/track/TrackController.java`
 
-> **前置**：`TrackService.java` 已存在。
+> **前置**：上一节（§6.3）的 `TrackService.java` 已存在。
 
 ```java
 package io.tonika.track;
@@ -585,9 +595,9 @@ public class TrackController {
 > `@RequestParam("file")` 的名字必须和前端 `FormData.append('file', ...)` 完全一致，
 > 否则报 `Required part 'file' is not present`。
 
-### 6.5 全局异常处理 `web/GlobalExceptionHandler.java`
+### 6.5 全局异常处理 `backend/src/main/java/io/tonika/web/GlobalExceptionHandler.java`
 
-> **前置**：只需要 `ApiResponse` 已存在（第一课就有）。
+> **前置**：`ApiResponse` 已存在（第一课建的，路径 `backend/src/main/java/io/tonika/web/ApiResponse.java`）。
 
 没有它，你传一个 `.txt` 会得到 500 + 一大段堆栈；有了它，返回统一格式的错误。
 
@@ -619,7 +629,7 @@ public class GlobalExceptionHandler {
 因为前端的 `client.js` 约定"HTTP 非 2xx 就抛 `请求失败：HTTP xxx`"，会丢掉后端给的具体原因；
 返回 200 + 业务码，前端就能显示"不支持的格式：txt"这种可读信息。
 
-### 6.6 启动类加 Mapper 扫描
+### 6.6 改启动类 `backend/src/main/java/io/tonika/TonikaApplication.java`
 
 `backend/src/main/java/io/tonika/TonikaApplication.java`：
 
@@ -675,7 +685,9 @@ curl -F "file=@/tmp/x.txt" localhost:8089/api/tracks
 
 ## 7. 前端（1 个新文件 + 3 处修改）
 
-### 7.1 扩展 `src/api/client.js`
+> 路径同样从项目根 `~/myrepo/Tonika/` 算起。
+
+### 7.1 扩展 `frontend/src/api/client.js`
 
 > **前置**：后端 `POST /api/tracks`、`GET /api/tracks` 已经用 curl 验证通过。
 
@@ -726,9 +738,9 @@ export const api = {
 }
 ```
 
-### 7.2 新建 `src/views/TracksView.vue`
+### 7.2 新建 `frontend/src/views/TracksView.vue`
 
-> **前置**：`client.js` 里已经有 `api.listTracks` / `api.uploadTrack`。
+> **前置**：`frontend/src/api/client.js` 里已经有 `api.listTracks` / `api.uploadTrack`（§7.1）。
 
 ```vue
 <script setup>
@@ -852,9 +864,9 @@ onMounted(load)
 </style>
 ```
 
-### 7.3 注册路由 `src/router/index.js`
+### 7.3 注册路由 `frontend/src/router/index.js`
 
-> **前置**：`TracksView.vue` 已存在，否则 Vite 报 `Failed to resolve import`。
+> **前置**：`frontend/src/views/TracksView.vue` 已存在（§7.2），否则 Vite 报 `Failed to resolve import`。
 
 ```js
 import { createRouter, createWebHistory } from 'vue-router'
@@ -884,7 +896,7 @@ const router = createRouter({
 export default router
 ```
 
-### 7.4 顶栏加导航 `src/App.vue`
+### 7.4 顶栏加导航 `frontend/src/App.vue`
 
 > **前置**：路由里已经有 `/tracks`。
 
@@ -926,6 +938,42 @@ import { RouterLink, RouterView } from 'vue-router'   // ← 多引入 RouterLin
 2. 表格出现记录
 3. 刷新页面，记录还在（说明进了数据库，不是内存）
 4. 后端终端能看到 `INSERT INTO tracks`
+
+---
+
+### 7.6 做完这一课，项目长这样
+
+以 `~/myrepo/Tonika/` 为根：
+
+```text
+Tonika/
+├── backend/
+│   ├── pom.xml                                  ← §3 改（加 4 个依赖）
+│   └── src/main/
+│       ├── java/io/tonika/
+│       │   ├── TonikaApplication.java           ← §6.6 改（加 @MapperScan）
+│       │   ├── track/                           ← §6 新建的包
+│       │   │   ├── Track.java                   ← §6.1
+│       │   │   ├── TrackMapper.java             ← §6.2
+│       │   │   ├── TrackService.java            ← §6.3
+│       │   │   └── TrackController.java         ← §6.4
+│       │   └── web/
+│       │       ├── ApiResponse.java             ← 第一课
+│       │       ├── PingController.java          ← 第一课
+│       │       └── GlobalExceptionHandler.java  ← §6.5
+│       └── resources/
+│           ├── application.properties           ← §4 改
+│           └── db/migration/V1__init_tracks.sql ← §5 新建
+└── frontend/
+    └── src/
+        ├── api/client.js                        ← §7.1 改
+        ├── router/index.js                      ← §7.3 改
+        ├── views/HomeView.vue                   ← 第一课
+        ├── views/TracksView.vue                 ← §7.2 新建
+        └── App.vue                              ← §7.4 改
+```
+
+对着这张图和你的磁盘比一遍：**少一个文件就跑不通，多一个文件说明你走岔了**。
 
 ---
 
