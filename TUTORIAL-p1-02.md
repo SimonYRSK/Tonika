@@ -507,6 +507,27 @@ public class Track {
 **为什么字段名和列名对得上**：MyBatis-Plus 默认开启 `map-underscore-to-camel-case`，
 `originalName` 会自动映射 `original_name`，不用写 `@TableField`。
 
+#### 逐行解释 Track.java
+
+| 片段 | 含义 |
+|---|---|
+| `package io.tonika.track;` | 这个类在哪个包；包名要和目录层级一致 |
+| `import java.time.LocalDateTime;` | 用到哪个类就 import 哪个 |
+| `import com.baomidou...TableName;` 等 | MyBatis-Plus 的三个注解 |
+| `@TableName("tracks")` | **类级注解**：告诉 MyBatis-Plus 这个类对应 `tracks` 表。不写的话默认用类名的小写（`track`），和表名对不上 |
+| `public class Track {` | 普通 Java 类，没有父类 |
+| `@TableId(type = IdType.AUTO)` | **字段级注解**：标在主键上。`IdType.AUTO` = 交给数据库自增，插入后 MP 会把生成的 id 回填到这个对象 |
+| `private Long id;` | 为什么用 `Long` 不用 `long`：插入前它还是 `null`（表示"还没有 id"），基本类型 `long` 默认是 0，分不清"没 id"和"id 就是 0" |
+| `private String title;` | 字段名 `title` → 列名 `title` |
+| `private String originalName;` | 驼峰 `originalName` → 下划线 `original_name`（MP 默认开启的映射规则） |
+| `private Long sizeBytes;` | `Long` 对应 SQL 的 `BIGINT` |
+| `private LocalDateTime createdAt;` | 对应 SQL 的 `TIMESTAMP`；`java.time.LocalDateTime` 是 Java 8 的时间类型 |
+| `public Long getId()` / `setId(...)` | **getter / setter**：MyBatis-Plus 靠它们读写字段，Jackson（序列化 JSON）也靠它们。少了任何一个，对应字段就不会出现在响应里 |
+| `@Override public String toString()` | 覆盖 `Object` 的 toString；打印对象时显示字段值，而不是 `Track@1a2b3c` |
+
+> 为什么不用 Lombok 的 `@Data`：少一个依赖，也少一个"IDEA 要装插件"的坑。
+> 代价是这些 getter/setter 要自己写。
+
 ### 6.2 Mapper `backend/src/main/java/io/tonika/track/TrackMapper.java`
 
 > **角色**：数据访问层（DAO）。唯一的职责是**跟数据库说话**。
@@ -534,6 +555,25 @@ public interface TrackMapper extends BaseMapper<Track> {
     // 以后要写复杂 SQL，再在这里加方法 + 对应的 XML。
 }
 ```
+
+#### 逐行解释 TrackMapper.java
+
+| 片段 | 含义 |
+|---|---|
+| `public interface TrackMapper` | 是**接口**不是类。运行时 MyBatis-Plus 用动态代理生成实现类 |
+| `extends BaseMapper<Track>` | 泛型参数 `Track` 告诉 MP："这个 Mapper 操作 Track 实体对应的表" |
+| 方法体为空 | `insert` / `selectById` / `selectList` / `updateById` / `deleteById` 全部由 `BaseMapper` 提供 |
+| `@MapperScan` 在哪 | 不在这里，在启动类上（§6.6）；没有它，这个接口不会被注册成 bean |
+
+**常用方法（不用自己写）**：
+
+| 方法 | 对应 SQL |
+|---|---|
+| `insert(track)` | `INSERT INTO tracks ...` |
+| `selectById(1L)` | `SELECT ... WHERE id = 1` |
+| `selectList(wrapper)` | `SELECT ... WHERE ...` |
+| `updateById(track)` | `UPDATE ... WHERE id = ?` |
+| `deleteById(1L)` | `DELETE ... WHERE id = 1` |
 
 ### 6.3 服务 `backend/src/main/java/io/tonika/track/TrackService.java`
 
@@ -644,6 +684,35 @@ public class TrackService {
 }
 ```
 
+#### 逐行解释 TrackService.java
+
+| 片段 | 含义 |
+|---|---|
+| `@Service` | 把这个类注册成 Spring bean，别的类才能注入它 |
+| `private static final Set<String> ALLOWED` | `static` 属于类（不随对象创建）；`final` 引用不变；`Set.of(...)` 创建**不可变集合**，防止被误改 |
+| `private final Path audioDir` | `final`：构造完就不能再指向别的路径；`Path`：NIO 的路径对象（比 String 更安全） |
+| `Paths.get("storage", "audio")` | 拼路径，自动处理分隔符（Mac 用 `/`、Windows 用 `\`）。**相对的是 JVM 工作目录**，不是类文件位置 |
+| `private final TrackMapper trackMapper` | 依赖声明成 `final`，强制必须在构造器里赋值 |
+| `public TrackService(TrackMapper trackMapper)` | **构造器注入**：Spring 创建这个 bean 时，自动把 `TrackMapper` 传进来。不用 `@Autowired`（新版 Spring 单构造器可省略） |
+| `MultipartFile file` | Spring 对"上传的文件"的抽象，能拿到文件名、大小、类型、内容 |
+| `file.isEmpty()` | 文件是否为空（没选文件 / 0 字节） |
+| `file.getOriginalFilename()` | 用户上传时的原始文件名，可能为 `null`，所以先兜底 |
+| `original.lastIndexOf('.')` | 找最后一个 `.` 的位置，用来切扩展名 |
+| `original.substring(dot + 1)` | 取 `.` 后面的部分 |
+| `.toLowerCase()` | 统一小写，避免 `MP3` 和 `mp3` 被当成两种 |
+| `ALLOWED.contains(ext)` | 在白名单里才算合法 |
+| `Files.createDirectories(audioDir)` | 建目录；父目录不存在会一并创建；已存在不报错 |
+| `UUID.randomUUID()` | 生成随机唯一字符串（如 `3f2a...-c1`），当存储名避免重名 |
+| `audioDir.resolve(storedName)` | 在目录后面拼上文件名，得到完整路径 |
+| `.toAbsolutePath()` | 转成绝对路径。**必须**：`transferTo` 传相对路径时，Spring 会相对临时目录解析 |
+| `file.transferTo(targetPath)` | 把上传的内容写到磁盘 |
+| `track.setXxx(...)` | 逐个字段填充实体 |
+| `trackMapper.insert(track)` | 执行 `INSERT`；成功后 MP 把自增 id 回填到 `track.getId()` |
+| `new QueryWrapper<Track>()` | 用 Java 代码拼 SQL 条件（不用手写 SQL 字符串） |
+| `q.orderByDesc("id")` | 拼 `ORDER BY id DESC` |
+| `q.last("limit 50")` | 在 SQL 末尾追加 `limit 50`（简单粗暴，分页要用 `Page`） |
+| `trackMapper.selectList(q)` | 执行 `SELECT`，返回 `List<Track>` |
+
 ### 6.4 接口 `backend/src/main/java/io/tonika/track/TrackController.java`
 
 > **角色**：接口层（HTTP 入口）。只做三件事：**接参数 → 调 Service → 包响应**。
@@ -709,6 +778,155 @@ public class TrackController {
 > `@RequestParam("file")` 的名字必须和前端 `FormData.append('file', ...)` 完全一致，
 > 否则报 `Required part 'file' is not present`。
 
+#### 这 5 行单独拆：扩展名是怎么取出来的
+
+原文：
+
+```java
+String original = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
+int dot = original.lastIndexOf('.');
+String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase() : "";
+if (!ALLOWED.contains(ext)) {
+    throw new IllegalArgumentException("不支持的格式：" + ext);
+}
+```
+
+**第 1 行：先拿到文件名，并处理 null**
+
+```java
+String original = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
+```
+
+拆成三块：
+
+| 片段 | 含义 |
+|---|---|
+| `file.getOriginalFilename()` | 返回用户上传时的文件名，类型是 `String`，**可能是 `null`**（某些客户端不带文件名） |
+| `== null` | 判断引用是否为空。注意：它只判断 `null`，**不判断空字符串 `""`** |
+| `A ? B : C` | 三元运算符：`A` 成立取 `B`，否则取 `C` |
+
+上面这一行等价于：
+
+```java
+String name = file.getOriginalFilename();
+String original;
+if (name == null) {
+    original = "unknown";
+} else {
+    original = name;
+}
+```
+
+**为什么要判 null**：下一行 `original.lastIndexOf('.')` 如果 `original` 是 `null`，
+直接抛 `NullPointerException`，整个上传 500。
+
+> 这行的小毛病：`getOriginalFilename()` 调了两次。更严谨的写法是先存局部变量：
+> ```java
+> String name = file.getOriginalFilename();
+> String original = (name == null || name.isBlank()) ? "unknown" : name;
+> ```
+> `isBlank()` 还能挡住 `"   "` 这种只有空格的假文件名。
+
+---
+
+**第 2 行：找最后一个点的位置**
+
+```java
+int dot = original.lastIndexOf('.');
+```
+
+| 片段 | 含义 |
+|---|---|
+| `original` | 上一步拿到的文件名，比如 `test.mp3` |
+| `.lastIndexOf('.')` | 从左往右找，返回**最后一个** `.` 的下标（从 0 开始）；找不到返回 `-1` |
+| `int dot` | 存这个下标 |
+
+**为什么用 lastIndexOf 而不是 indexOf**：文件名里可能不止一个点。
+
+| 文件名 | `indexOf('.')` | `lastIndexOf('.')` | 哪个对 |
+|---|---|---|---|
+| `test.mp3` | 4 | 4 | 一样 |
+| `my.song.v2.mp3` | 2（错，切出来是 `song.v2.mp3`） | 10（对，切出来是 `mp3`） | 用 last |
+| `noext` | -1 | -1 | 没有点，后面要处理 |
+
+---
+
+**第 3 行：从点后面截取，并转小写**
+
+```java
+String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase() : "";
+```
+
+| 片段 | 含义 |
+|---|---|
+| `dot >= 0` | 找到了点（不是 -1） |
+| `original.substring(dot + 1)` | 从点的**下一个字符**截到末尾。`test.mp3`（dot=4）→ `substring(5)` → `mp3` |
+| `.toLowerCase()` | 全转小写，`MP3` → `mp3`，避免白名单里要写两遍 |
+| `: ""` | 没有点就返回空字符串；空字符串不在白名单里，自然会被拒绝 |
+
+**为什么 `+ 1`**：`dot` 指向 `.` 本身，扩展名从它后面一位开始。
+
+---
+
+**第 4–6 行：白名单校验**
+
+```java
+if (!ALLOWED.contains(ext)) {
+    throw new IllegalArgumentException("不支持的格式：" + ext);
+}
+```
+
+| 片段 | 含义 |
+|---|---|
+| `ALLOWED.contains(ext)` | `Set` 的查找，O(1)；`ALLOWED = Set.of("mp3","wav","ogg","m4a","flac")` |
+| `!` | 取反：**不**在白名单里 |
+| `throw new IllegalArgumentException("...")` | 主动抛异常，结束这次请求 |
+| 谁来接这个异常 | `GlobalExceptionHandler`（§6.5）→ 转成 `{"code":400,"message":"不支持的格式：txt"}` |
+
+**为什么要主动抛，而不是 `return null`**：抛异常能立刻中断流程，后面"落盘""写库"都不会执行；
+返回 null 的话，调用方还得判断 null，容易漏。
+
+---
+
+**各种输入的结果**
+
+| 上传的文件名 | `original` | `dot` | `ext` | 结果 |
+|---|---|---|---|---|
+| `test.mp3` | `test.mp3` | 4 | `mp3` | ✅ 通过 |
+| `A.MP3` | `A.MP3` | 1 | `mp3` | ✅ 通过（被 toLowerCase） |
+| `my.song.v2.wav` | `my.song.v2.wav` | 10 | `wav` | ✅ 通过 |
+| `.mp3`（隐藏文件） | `.mp3` | 0 | `mp3` | ✅ 通过（边界，无害） |
+| `test.tar.gz` | `test.tar.gz` | 8 | `gz` | ❌ 拒绝（只认最后一段） |
+| `noext` | `noext` | -1 | `""` | ❌ 拒绝 |
+| `test.` | `test.` | 4 | `""` | ❌ 拒绝 |
+| `null` | `unknown` | -1 | `""` | ❌ 拒绝 |
+
+---
+
+#### 逐行解释 TrackController.java
+
+| 片段 | 含义 |
+|---|---|
+| `@RestController` | = `@Controller` + `@ResponseBody`：方法的返回值直接写进响应体（JSON），不走模板 |
+| `@RequestMapping("/api/tracks")` | **类级前缀**：这个类里所有接口的 URL 都以此开头 |
+| `@PostMapping` | 对应 HTTP 的 `POST`（创建资源） |
+| `@GetMapping` | 对应 HTTP 的 `GET`（读取资源） |
+| `@RequestParam("file")` | 从请求里取名为 `file` 的参数；**名字必须和前端 `FormData.append('file', ...)` 一致** |
+| `MultipartFile file` | 接收上传的文件；`POST` 用 `multipart/form-data` 时才有值 |
+| `@RequestParam(value = "title", required = false)` | 取 `title`；`required = false` 表示可以不传 |
+| `throws IOException` | 方法里可能发生 IO 异常（存文件），声明在签名上，交给上层处理 |
+| `ApiResponse.ok(...)` | 把结果包成统一响应壳（`code=0`） |
+| `ApiResponse<Track>` | 泛型：`data` 字段里装的是一个 `Track` |
+| `ApiResponse<List<Track>>` | `data` 里装的是一个 `Track` 列表 |
+| 构造器 | 注入 `TrackService`，Controller 自己不 new |
+
+**URL 怎么拼**：
+
+```text
+类上 @RequestMapping("/api/tracks")  +  方法上 @PostMapping（无路径）
+= POST /api/tracks
+```
+
 ### 6.5 全局异常处理 `backend/src/main/java/io/tonika/web/GlobalExceptionHandler.java`
 
 > **角色**：横切组件。**所有 Controller 抛出的异常，都在这里统一转成 `ApiResponse`**。
@@ -759,6 +977,20 @@ public class GlobalExceptionHandler {
 因为前端的 `client.js` 约定"HTTP 非 2xx 就抛 `请求失败：HTTP xxx`"，会丢掉后端给的具体原因；
 返回 200 + 业务码，前端就能显示"不支持的格式：txt"这种可读信息。
 
+#### 逐行解释 GlobalExceptionHandler.java
+
+| 片段 | 含义 |
+|---|---|
+| `@RestControllerAdvice` | **全局**异常处理器：作用于所有 `@RestController`，不需要在每个 Controller 里写 try-catch |
+| `@ExceptionHandler(IllegalArgumentException.class)` | 指定"只处理这一种异常"；别的异常不受影响 |
+| `public ApiResponse<Void> handleBadRequest(...)` | 返回统一壳；`Void` 表示 `data` 是 `null` |
+| `ApiResponse.fail(400, e.getMessage())` | `code=400` + 异常消息。前端 `client.js` 看到 `code !== 0` 就会抛出这条消息 |
+| `MaxUploadSizeExceededException` | Spring 在超过 `spring.servlet.multipart.max-file-size` 时抛的异常 |
+| `e.getMessage()` | 异常的说明文字，比如 `不支持的格式：txt` |
+
+> **为什么返回 HTTP 200 + `code=400`**：前端约定"HTTP 非 2xx 就抛 `请求失败：HTTP xxx`"，
+> 那样会丢掉后端给的具体原因。返回 200 + 业务码，前端能显示人话。
+
 ### 6.6 改启动类 `backend/src/main/java/io/tonika/TonikaApplication.java`
 
 > **角色**：应用入口 + 装配。它决定"哪些类会被 Spring 管理"。
@@ -795,6 +1027,23 @@ public class TonikaApplication {
 
 不加会报：
 `Field trackMapper in ... required a bean of type 'io.tonika.track.TrackMapper' that could not be found`。
+
+#### 逐行解释 TonikaApplication.java
+
+| 片段 | 含义 |
+|---|---|
+| `@SpringBootApplication` | 三合一注解：`@Configuration`（配置类）+ `@EnableAutoConfiguration`（自动装配）+ `@ComponentScan`（扫描当前包及子包） |
+| 扫描范围 | 因为类在 `io.tonika`，所以 `io.tonika.*` 下的 `@RestController`、`@Service`、`@RestControllerAdvice` 都会被找到 |
+| `@MapperScan("io.tonika.track")` | MyBatis-Plus 专用：把这个包下的**接口**注册成 Mapper bean。没有它，`TrackService` 注入 `TrackMapper` 时 Spring 会说找不到 |
+| `SpringApplication.run(TonikaApplication.class, args)` | 启动 Spring 容器：建 bean、起 Tomcat、连数据库、跑 Flyway |
+| `main(String[] args)` | Java 程序入口，JVM 从这里开始执行 |
+
+**启动顺序（大致）**：
+
+```text
+main() → 创建容器 → 扫描 bean → 读 application.properties → 连数据库
+      → Flyway 执行迁移 → 启动 Tomcat → 注册 Mapper → 就绪
+```
 
 ### 6.7 后端验证（必须先过这一关）
 
@@ -925,6 +1174,25 @@ export const api = {
 }
 ```
 
+#### 逐行解释 client.js
+
+| 片段 | 含义 |
+|---|---|
+| `import { config } from '@/config'` | `@` 是 `src` 的别名（`vite.config.js` 里配的） |
+| `async function handle(res)` | 异步函数；`res` 是 `fetch` 返回的 Response 对象 |
+| `res.ok` | 布尔值：HTTP 状态码是否在 200–299 |
+| `await res.json()` | 读响应体并解析成 JS 对象 |
+| `body.code !== 0` | 后端约定的业务码：0 成功，非 0 失败 |
+| `throw new Error(...)` | 抛出错误；调用方用 `try/catch` 接 |
+| `async function request(path, init)` | `path` 必填；`init` 可选（method / body / headers） |
+| `` fetch(`${config.apiBase}${path}`, {...}) `` | 拼成 `/api/xxx` 后发请求 |
+| `...init` | 展开运算符：把调用方传的 method、body 铺进来 |
+| `'Content-Type': 'application/json'` | 声明请求体是 JSON |
+| `...(init?.headers ?? {})` | `?.` 可选链：`init` 为空就停下；`??` 空值合并：取不到用 `{}` |
+| `async function upload(path, formData)` | 上传专用；**不设 Content-Type**，让浏览器自己生成 boundary |
+| `export const api = { ... }` | 导出一个对象，页面通过 `api.xxx()` 调用 |
+| `ping: () => request('/ping')` | 箭头函数：不带参数，直接转调 `request` |
+
 ### 7.2 新建 `frontend/src/views/TracksView.vue`
 
 > **前置**：`frontend/src/api/client.js` 里已经有 `api.listTracks` / `api.uploadTrack`（§7.1）。
@@ -1051,6 +1319,43 @@ onMounted(load)
 </style>
 ```
 
+#### 逐行解释 TracksView.vue
+
+**`<script setup>` 部分**
+
+| 片段 | 含义 |
+|---|---|
+| `const tracks = ref([])` | 响应式数组：变了页面自动更新 |
+| `const file = ref(null)` | 选中的文件对象；还没选时是 `null` |
+| `const busy = ref(false)` | 上传中标记，用来禁用按钮 |
+| `async function load()` | 拉列表 |
+| `tracks.value = await api.listTracks()` | 请求结果赋值；**JS 里必须 `.value`** |
+| `onMounted(load)` | 组件挂载完成后执行一次 `load()` |
+| `event.target.files?.[0] ?? null` | `files` 可能为空，`?.` 防止报错；`??` 兜底成 `null` |
+| `new FormData()` | 构造 multipart 请求体 |
+| `fd.append('file', file.value)` | 追加字段；名字必须和后端 `@RequestParam("file")` 一致 |
+| `if (title.value)` | 标题非空才追加，避免传空字符串 |
+| `await api.uploadTrack(fd)` | 上传 |
+| `await load()` | 上传成功后刷新列表 |
+| `catch (e) { error.value = e.message }` | 失败时把错误信息显示到页面 |
+| `finally { busy.value = false }` | 不管成功失败都要恢复按钮 |
+| `sizeText(bytes)` | 把字节数格式化成 MB |
+
+**`<template>` 部分**
+
+| 片段 | 含义 |
+|---|---|
+| `v-model="title"` | 双向绑定：输入框和 `title` 互相同步 |
+| `@change="onFileChange"` | 选文件后触发 |
+| `:disabled="busy"` | 属性绑定；`busy` 为真时按钮禁用 |
+| `@click="submit"` | 点击触发上传 |
+| `v-if="error"` | 有错误才渲染这一行 |
+| `v-if="tracks.length"` | 有数据才渲染表格 |
+| `v-for="t in tracks" :key="t.id"` | 循环渲染；`:key` 给每行唯一标识，Vue 靠它高效更新 |
+| `{{ t.title }}` | 插值：把值渲染成文本 |
+| `v-else` | 与上面的 `v-if` 配对 |
+| `sizeText(t.sizeBytes)` | 模板里也能调函数 |
+
 ### 7.3 注册路由 `frontend/src/router/index.js`
 
 > **前置**：`frontend/src/views/TracksView.vue` 已存在（§7.2），否则 Vite 报 `Failed to resolve import`。
@@ -1082,6 +1387,27 @@ const router = createRouter({
 
 export default router
 ```
+
+#### 逐行解释 router/index.js
+
+| 片段 | 含义 |
+|---|---|
+| `createRouter({ ... })` | 创建路由实例 |
+| `history: createWebHistory(...)` | History 模式：URL 里没有 `#` |
+| `import.meta.env.BASE_URL` | 基础路径，Vite 注入；部署到子目录时用得上 |
+| `routes: [ ... ]` | 路由表：一个对象 = 一条规则 |
+| `path: '/'` | 浏览器地址栏里的路径 |
+| `name: 'home'` | 路由名，可用于 `router.push({ name: 'home' })` |
+| `component: () => import('@/views/HomeView.vue')` | **懒加载**：访问这个路径时才下载对应代码 |
+| `component: Xxx`（直接引用） | 立即加载：进入应用就下载 |
+| `export default router` | 导出给 `main.js` 用 |
+
+**懒加载和直接引入的区别**：
+
+| 写法 | 打包结果 | 适合 |
+|---|---|---|
+| `component: HomeView` | 打进主 bundle | 首页、布局 |
+| `component: () => import(...)` | 单独切一个文件 | 其它页面 |
 
 ### 7.4 顶栏加导航 `frontend/src/App.vue`
 
@@ -1116,6 +1442,17 @@ import { RouterLink, RouterView } from 'vue-router'   // ← 多引入 RouterLin
 .nav a.router-link-active { color: var(--accent); }
 </style>
 ```
+
+#### 逐行解释 App.vue
+
+| 片段 | 含义 |
+|---|---|
+| `import { RouterLink, RouterView } from 'vue-router'` | `RouterView` 是出口，`RouterLink` 是导航链接 |
+| `<RouterLink to="/">首页</RouterLink>` | 会渲染成 `<a href="/">首页</a>`，点击时由路由接管，不刷新页面 |
+| `to="/tracks"` | 目标路径，必须和 `router/index.js` 里的 `path` 一致 |
+| `<RouterView />` | 占位：当前 URL 匹配到的组件渲染在这里 |
+| `.nav a.router-link-active` | 当前路由对应的链接会自动加这个类，用来高亮 |
+| `margin-left: auto` | 把导航推到右边（flex 布局的小技巧） |
 
 ### 7.5 前端验证
 
