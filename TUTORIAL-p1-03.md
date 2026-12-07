@@ -85,27 +85,39 @@ ls -l backend/storage/audio/
 打开 `backend/src/main/java/io/tonika/track/TrackService.java`，在 `latest()` 后面加：
 
 ```java
-// 按 id 查一条；查不到就抛异常，交给 GlobalExceptionHandler 转成 400
+// 按主键查一条记录。查不到就抛异常，让调用方不用判 null
 public Track get(Long id) {
-    // selectById 是 BaseMapper 提供的：SELECT * FROM tracks WHERE id = ?
+
+    // selectById 是 BaseMapper 提供的方法，实际执行：
+    //   SELECT id, title, original_name, ... FROM tracks WHERE id = ?
+    // 找不到时返回 null，不会抛异常
     Track track = trackMapper.selectById(id);
-    // 查不到（id 不存在）→ 主动抛，别返回 null 让上层判空
+
+    // 统一在这里把 null 转成有意义的异常，避免每个调用方都写判空
+    // 异常会被 GlobalExceptionHandler 转成 {"code":400,...}
     if (track == null) {
         throw new IllegalArgumentException("记录不存在：id=" + id);
     }
-    // 查到了就返回
+
+    // 查到了，原样返回
     return track;
 }
 
-// 把"存储文件名"还原成磁盘上的绝对路径，并确认文件真的在
+// 把数据库里的 stored_name 还原成磁盘绝对路径，并确认文件存在
 public Path audioPath(Track track) {
-    // resolve 拼目录和文件名；toAbsolutePath 必须是绝对路径
+
+    // resolve("abc.mp3")：在 audioDir 后面拼文件名，得到 storage/audio/abc.mp3
+    // toAbsolutePath()：转成 /Users/.../backend/storage/audio/abc.mp3
+    // 必须绝对路径：相对路径的基准是 JVM 工作目录，换个启动方式就找错地方
     Path path = audioDir.resolve(track.getStoredName()).toAbsolutePath();
-    // 数据库有记录但文件被手工删了 → 明确报错，别让浏览器拿到 0 字节
+
+    // 数据库有记录、磁盘文件却没了（被手工删/没挂载）→ 明确报错
+    // 不检查的话，后面会把 0 字节响应发给浏览器，播放器只会显示"无法播放"
     if (!Files.exists(path)) {
         throw new IllegalArgumentException("文件不存在：" + path);
     }
-    // 返回给 Controller 用
+
+    // 检查通过，把路径交给 Controller 包装成 Resource
     return path;
 }
 ```
@@ -210,21 +222,27 @@ curl -s localhost:8089/api/tracks/999/audio
 ### 4.1 `TrackService` 加 `delete`
 
 ```java
-// 删除一条：先删文件，再删记录
+// 删除一条：先删磁盘文件，再删数据库记录
 public void delete(Long id) {
-    // ① 先查，顺便处理"id 不存在"
+
+    // ① 复用 get()：id 不存在时它会抛 IllegalArgumentException，这里不用再判
     Track track = get(id);
-    // ② 算出文件路径
+
+    // ② 用 stored_name 拼出文件绝对路径（和播放接口同一套逻辑）
     Path path = audioDir.resolve(track.getStoredName()).toAbsolutePath();
+
     try {
-        // ③ deleteIfExists：存在就删，不存在不报错
+        // ③ deleteIfExists：文件存在就删，不存在返回 false，不抛异常
+        //    方法签名是 boolean deleteIfExists(Path)，这里不关心返回值
         Files.deleteIfExists(path);
     } catch (IOException e) {
-        // ④ 文件删不掉（权限、被占用）→ 抛异常，别继续删库
-        // 用 IllegalArgumentException 是为了复用 GlobalExceptionHandler 的 400 处理
+        // ④ 删文件失败（权限不足、被其它进程占用）→ 抛异常并保留原始异常
+        //    第二个参数 e 是 cause，堆栈里能看到真正的原因
+        //    用 IllegalArgumentException 是为了复用全局处理器的 400
         throw new IllegalArgumentException("删除文件失败：" + path, e);
     }
-    // ⑤ 文件删成功后再删数据库记录
+
+    // ⑤ 文件删成功后才删数据库记录，执行：DELETE FROM tracks WHERE id = ?
     trackMapper.deleteById(id);
 }
 ```
@@ -236,11 +254,21 @@ public void delete(Long id) {
 
 ```java
 // DELETE /api/tracks/{id}
+// 类上已有 @RequestMapping("/api/tracks")，这里只写 /{id}，拼起来才是完整 URL
 @DeleteMapping("/{id}")
-public ApiResponse<Void> delete(@PathVariable Long id) {
-    // 调 Service；失败会抛异常，被 GlobalExceptionHandler 接住
+public ApiResponse<Void> delete(
+
+        // @PathVariable：把 URL 里 {id} 这段取出来，转成 Long 传给方法
+        // 请求 DELETE /api/tracks/3 → id = 3
+        // 必须和 {id} 同名，不同名要写 @PathVariable("id")
+        @PathVariable Long id) {
+
+    // 调 Service 删文件和库；id 不存在或文件删失败都会抛异常
+    // 异常由 GlobalExceptionHandler 接住，返回 code=400
     trackService.delete(id);
-    // 删除成功没有数据可返回，data 用 null（泛型 Void）
+
+    // 删除成功没有数据要返回，data 传 null
+    // 泛型写 Void，表示"这个响应的 data 永远是 null"
     return ApiResponse.ok(null);
 }
 ```
@@ -279,29 +307,42 @@ GET /api/tracks?keyword=残機      → 标题或文件名包含"残機"的
 把原来的 `latest()` 换成带参数的重载。**保留无参版本**，内部转调：
 
 ```java
-// 无参版本：查全部
+// 无参版本：给"查全部"的调用方留的入口
+// 它直接把 null 转给下面的重载，等价于"没有关键词"
 public List<Track> latest() {
     return latest(null);
 }
 
-// 带关键词版本：keyword 为空就等价于查全部
+// 带关键词版本：keyword 为 null/空 时，等价于查全部
 public List<Track> latest(String keyword) {
+
+    // QueryWrapper 本身不执行 SQL，只是"条件清单"
+    // 泛型 <Track> 让编译器能检查实体类型
     QueryWrapper<Track> q = new QueryWrapper<>();
 
-    // 只有关键词非空才加 LIKE 条件；isBlank 能挡住 "" 和 "   "
+    // isBlank() 比 isEmpty() 更严："" 两者都 true；"   " 只有 isBlank 为 true
+    // 用 isBlank 才不会把"只输空格"当成有效搜索
     if (keyword != null && !keyword.isBlank()) {
-        // and(...)：把括号包起来，避免和后面的条件混在一起
-        // 生成：AND (title LIKE ? OR original_name LIKE ?)
+
+        // and(w -> ...)：给条件加一层括号，避免 OR 把后面的条件吞掉
+        // w 是"当前这层"的 wrapper，like 生成 title LIKE '%关键词%'
+        // or() 把前后两个 LIKE 用 OR 连接
         q.and(w -> w.like("title", keyword)
                     .or()
                     .like("original_name", keyword));
     }
 
-    // 排序和条数不变
+    // orderByDesc("created_at")：按数据库列名倒序（不是 Java 字段名 createdAt）
+    // last("LIMIT 50")：在 SQL 末尾追加字符串，参数原样拼接
     q.orderByDesc("created_at").last("LIMIT 50");
 
+    // selectList(q) 这一刻才真正执行：
+    //   拼 SQL → 借连接 → 查询 → 每一行映射成 Track
     List<Track> list = trackMapper.selectList(q);
+
+    // 打印关键词和条数，方便确认"是没匹配到"还是"没发请求"
     System.out.println("[DEBUG] 查询 keyword=" + keyword + " 结果 " + list.size() + " 条");
+
     return list;
 }
 ```
@@ -312,12 +353,18 @@ public List<Track> latest(String keyword) {
 ### 5.2 `TrackController` 的 `list` 加参数
 
 ```java
-// GET /api/tracks?keyword=xxx
+// GET /api/tracks 或 GET /api/tracks?keyword=xxx
+// 类上的 @RequestMapping("/api/tracks") + 这里不写路径 = 就是 /api/tracks
 @GetMapping
 public ApiResponse<List<Track>> list(
-        // required = false：不传 keyword 也能查全部
+
+        // @RequestParam：从 URL 的 ? 后面取值，?keyword=残機 → "残機"
+        // required = false：不传这个参数时不会报 400，而是得到 null
+        // 不写 required 默认是 true，前端不传就直接 400
         @RequestParam(value = "keyword", required = false) String keyword) {
-    // 直接透传给 Service
+
+    // 原样透传给 Service；keyword 为 null 时 Service 会查全部
+    // 返回的 List 被包进统一响应壳（code=0）
     return ApiResponse.ok(trackService.latest(keyword));
 }
 ```
@@ -343,23 +390,32 @@ curl -s "localhost:8089/api/tracks?keyword=不存在的词"
 打开 `frontend/src/api/client.js`，在 `export const api` 里加：
 
 ```js
+// 导出"接口集合"对象，页面里通过 api.xxx() 调用
 export const api = {
+
+  // 探活：GET /api/ping
+  // 箭头函数 () => ... 表示"不带参数，直接转调 request"
   ping: () => request('/ping'),
 
-  // 列表：keyword 为空时就是全部
+  // 列表：GET /api/tracks，不带参数就是查全部
   listTracks: () => request('/tracks'),
 
-  // 搜索：encodeURIComponent 把中文/空格转成 URL 安全的形式
-  searchTracks: (keyword) => request(`/tracks?keyword=${encodeURIComponent(keyword)}`),
+  // 搜索：GET /api/tracks?keyword=xxx
+  // encodeURIComponent 必须加：中文、空格、&、# 直接拼进 URL 会坏掉
+  // 例如 "残機 01" → "残%E6%A9%9F%2001"，后端才能正确解析
+  searchTracks: (keyword) =>
+    request(`/tracks?keyword=${encodeURIComponent(keyword)}`),
 
-  // 上传：走 upload()，不设 Content-Type
+  // 上传：走 upload()，不是 request()
+  // 因为 upload() 不设 Content-Type，把 boundary 交给浏览器生成
   uploadTrack: (formData) => upload('/tracks', formData),
 
-  // 删除：method 是 DELETE，没有请求体
+  // 删除：DELETE /api/tracks/3
+  // 第二个参数是 init 对象：method 指定 HTTP 方法；DELETE 不需要 body
   deleteTrack: (id) => request(`/tracks/${id}`, { method: 'DELETE' }),
 
-  // 播放：返回的是"URL 字符串"，不是请求函数
-  // 因为 audio 标签需要的是 src，不是 JSON
+  // 播放：只拼一个 URL 字符串，不发请求
+  // 模板里写成 <audio :src="api.audioUrl(1)"> 时浏览器才会去下载音频
   audioUrl: (id) => `${config.apiBase}/tracks/${id}/audio`,
 }
 ```
@@ -376,61 +432,84 @@ export const api = {
 在现有变量下面加：
 
 ```js
-// 搜索关键词，空字符串表示不过滤
+// 搜索关键词。ref('') 创建响应式字符串，初值空字符串
+// 模板里 v-model="keyword" 会双向绑定到输入框
 const keyword = ref('')
 
-// 当前正在播放的记录 id；null 表示没有在播
+// 当前播放的记录 id。ref(null) 表示"没有在播"
+// 它的值决定 <audio> 是否渲染、以及播放按钮显示"播放"还是"停止"
 const playingId = ref(null)
 ```
 
 在 `load()` 下面加两个函数：
 
 ```js
-// 搜索：有词就调 searchTracks，没词就调 listTracks
+// 搜索：有关键词就调 searchTracks，没有就调 listTracks
 async function search() {
+
+  // 先清掉上一次的错误，避免旧错误一直挂在页面上
   error.value = ''
+
   try {
-    // trim 去掉首尾空格，避免" " 当成有效关键词
+    // .value 是 ref 的取值方式；trim() 去掉首尾空格
     const kw = keyword.value.trim()
-    tracks.value = kw ? await api.searchTracks(kw) : await api.listTracks()
+
+    // 三元运算：kw 非空 → 搜索；为空 → 查全部
+    // await 等 Promise 完成，返回值是数组，直接赋给 tracks
+    tracks.value = kw
+      ? await api.searchTracks(kw)
+      : await api.listTracks()
   } catch (e) {
+    // e 可能是 Error，也可能是别的东西，所以先判断类型
     error.value = e instanceof Error ? e.message : 'Unknown error'
   }
 }
 
-// 播放：点一次开始播，再点同一个就暂停/停止
+// 播放：点一次开始，再点同一个就停止
 function play(id) {
-  // 再点正在播的那条 → 停止
+
+  // 当前正在播的就是这一条 → 把 playingId 置空
+  // 模板里 <audio v-if="playingId"> 会因为 false 被整体移除，声音就停了
   if (playingId.value === id) {
     playingId.value = null
     return
   }
-  // 否则切到这条
+
+  // 否则切到新的一条；:src 变化后浏览器重新加载并播放
   playingId.value = id
 }
 
-// 清空搜索：把关键词置空，再查全部
+// 清空搜索：关键字置空，再查一次全部
 async function clearSearch() {
   keyword.value = ''
   await load()
 }
 
-// 删除：先确认，再调接口，成功刷新列表
+// 删除：先确认，再调接口，成功后刷新列表
 async function remove(id) {
-  // 浏览器原生确认框，返回 true/false
+
+  // window.confirm 是浏览器原生确认框，点"确定"返回 true，"取消"返回 false
+  // 前面加 !：用户点取消 → 直接 return，不发请求
   if (!window.confirm('确定删除这条记录？文件也会一起删掉')) {
     return
   }
+
+  // 清掉旧错误
   error.value = ''
+
   try {
+    // 发 DELETE /api/tracks/{id}；后端会同时删文件和库
     await api.deleteTrack(id)
-    // 如果删的正好在播，停止播放
+
+    // 删的如果正是当前在播的那条，停止播放
     if (playingId.value === id) {
       playingId.value = null
     }
-    // 重新拉列表
+
+    // 重新拉列表，让这一行从表格消失
     await load()
   } catch (e) {
+    // 删除失败（id 不存在、文件删不掉）→ 显示后端返回的原因
     error.value = e instanceof Error ? e.message : 'Unknown error'
   }
 }
@@ -441,15 +520,23 @@ async function remove(id) {
 **① 列表标题下加搜索框**：
 
 ```html
-<!-- 搜索区：输入框 + 按钮；回车也能触发 -->
+<!-- 搜索区：输入框 + 两个按钮 -->
 <div class="row search-row">
+
+  <!-- v-model="keyword"：输入框的值和 keyword 双向绑定
+       用户输入 → keyword 变；keyword 变 → 输入框内容变 -->
   <input
     type="text"
     v-model="keyword"
     placeholder="搜标题或文件名"
     @keyup.enter="search"
   />
+  <!-- @keyup.enter：在输入框里按回车时触发 search，和点按钮等价 -->
+
+  <!-- @click="search"：点击时调用 search() -->
   <button class="btn" @click="search">搜索</button>
+
+  <!-- 清空：调 clearSearch()，把 keyword 置空并重新查全部 -->
   <button class="btn ghost" @click="clearSearch">清空</button>
 </div>
 ```
@@ -457,6 +544,7 @@ async function remove(id) {
 **② 表格加"操作"列**：
 
 ```html
+<!-- 表头：多了一列"操作" -->
 <thead>
   <tr>
     <th>#</th>
@@ -467,19 +555,29 @@ async function remove(id) {
     <th>操作</th>
   </tr>
 </thead>
+
 <tbody>
+  <!-- v-for：遍历 tracks，每一项叫 t；:key="t.id" 给每行唯一标识 -->
   <tr v-for="t in tracks" :key="t.id">
+
+    <!-- {{ }} 插值：把表达式结果渲染成文本 -->
     <td>{{ t.id }}</td>
     <td>{{ t.title }}</td>
     <td>{{ t.originalName }}</td>
     <td>{{ sizeText(t.sizeBytes) }}</td>
     <td>{{ t.createdAt }}</td>
+
+    <!-- 操作列：两个按钮 -->
     <td class="ops">
-      <!-- 播放/停止：同一按钮，文字随状态变 -->
+
+      <!-- @click="play(t.id)"：把这个 id 传给 play()
+           按钮文字用三元表达式：正在播这条就显示"停止"，否则"播放" -->
       <button class="link" @click="play(t.id)">
         {{ playingId === t.id ? '停止' : '播放' }}
       </button>
-      <!-- 删除：调 remove，不直接调接口 -->
+
+      <!-- @click="remove(t.id)"：交给 remove() 做确认和请求
+           模板里不直接调 api，保持"视图只负责触发" -->
       <button class="link danger" @click="remove(t.id)">删除</button>
     </td>
   </tr>
@@ -489,7 +587,7 @@ async function remove(id) {
 **③ 播放器（放在列表上方）**：
 
 ```html
-<!-- 只有选了某条才渲染 audio；:src 绑定到那条的音频 URL -->
+<!-- 只有 playingId 非空时才渲染；为 null 时整个元素不存在 -->
 <audio
   v-if="playingId"
   :src="api.audioUrl(playingId)"
@@ -499,17 +597,38 @@ async function remove(id) {
 ></audio>
 ```
 
+> HTML 注释**不能写在标签内部**（`<audio <!-- ... --> >` 是非法语法），所以上面四个属性单独说明：
+>
+> - `:src="api.audioUrl(playingId)"`：`:` 是 `v-bind` 简写，值按 JS 表达式求值；`playingId` 变了就重新算 URL。
+> - `controls`：显示浏览器自带的播放/进度条/音量控件。
+> - `autoplay`：`src` 就绪后自动播放；部分浏览器要求先有用户交互才允许出声。
+> - `@ended="playingId = null"`：播完触发，把 `playingId` 置空，`v-if` 随之移除元素。
+
 **为什么用 `v-if`**：`audio` 元素没有 `src` 时也会渲染，但会显示一个空控件；
 用 `v-if` 让它在没有播放目标时完全不存在。
 
 **④ 样式**：
 
 ```css
+/* 搜索行和表格拉开 12px */
 .search-row { margin-bottom: 12px; }
+
+/* 操作列不换行，两个按钮保持在同一行 */
 .ops { white-space: nowrap; }
-/* link 样式：看起来像文字链接的按钮 */
-.link { border: none; background: none; color: var(--accent); cursor: pointer; padding: 0 6px; }
+
+/* 把按钮做成"文字链接"的样子：去边框、去背景、用手型光标 */
+.link {
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0 6px;
+}
+
+/* 删除按钮用红色，和播放区分开 */
 .link.danger { color: #b42318; }
+
+/* 播放器占满宽度，和下方列表留出间距 */
 audio { width: 100%; margin-bottom: 12px; }
 ```
 
